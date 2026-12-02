@@ -45,3 +45,5 @@ reports/
 # OpenVSP scratch outputs from unnamed models
 Unnamed_*
 .vsptime
+
+.DS_Store
