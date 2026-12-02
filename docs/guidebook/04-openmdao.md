@@ -60,7 +60,9 @@ replace the manual fin correction. Dihedral stays fixed until the closed MDA
 contains a lateral-stability or performance response for it—an optimizer DV
 with no modeled effect is not a design variable.
 
-The discrete stage evaluates NACA 0012/2412/4412 tailless branches. Each branch
+The discrete stage evaluates NACA 0012/2412/4412 branches on the declared
+topology. A high-cant source V-tail trims with equivalent whole-panel
+`vtail.incidence_deg`; it does not grow a conventional tail. Each branch
 runs SLSQP multistart → OAS trim/NP/wingbox verification → recalibration of
 `np_shift_mac`, `cm_washout_per_deg`, and (for the fallback tail)
 `tail_incidence_offset_deg` → re-optimization, up to four times.
@@ -69,8 +71,9 @@ The next closed-form SM band is corrected only by the remaining
 miss again double-counts the NP correction and can manufacture an infeasible
 band (audit F17).
 Convergence requires OAS verification, model/OAS NP error ≤ 0.05 MAC, and
-<0.5% dash movement. If no tailless branch closes, one bounded horizontal-tail
-fallback branch trims with tail incidence and OAS's second lifting surface.
+<0.5% dash movement. If no wing-twist tailless branch closes, one bounded
+horizontal-tail fallback branch trims with tail incidence and OAS's second
+lifting surface. This fallback is forbidden for a source V-tail.
 Its incidence offset is learned from the OAS-minus-low-order residual; simply
 repeating an uncalibrated tail branch cannot close the control-gap gate.
 The sized fallback remains a diagnostic evaluated through the same
@@ -82,13 +85,15 @@ same-geometry OAS `dCM/dCL`, and inverts only the low-order
 `solver.np_shift_mac` constant before serializing the result. That solver
 calibration and one bounded trim closure are the only permitted changes;
 geometry, mass, mission, and propulsion inputs remain frozen. The closure is
-tail incidence when a horizontal tail exists, or — when
+tail incidence when a horizontal tail exists, equivalent V-tail incidence
+for a high-cant twin V-tail, or — when
 `mission.pitch_trim_control: elevon` is declared — the `trim_deflection_deg`
 of the wing control surface carrying the collective pitch group, seeded from
 the thin-airfoil closed form and then replaced by the OAS `elevon_trim_deg`
 (rounded to 1e-4°) before the final verify. Twist is never a closure
 control for a reproduction. `mdo.json .reference_closure` records
-`allowed_control` (`htail_incidence` or `elevon_deflection`), the frozen
+`allowed_control` (`htail_incidence`, `vtail_incidence`, or
+`elevon_deflection`), the frozen
 coordinate list, and `twist_frozen`; the gate diff
 (`_REPRODUCTION_ALLOWED_CHANGES`) whitelists exactly those paths.
 

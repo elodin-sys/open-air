@@ -246,7 +246,9 @@ guard and source review. Author the complete bundle there. Before publication,
 validate the YAML, concept name, brief markers, canonical PNG names/signatures,
 and allowed file set (`design.yaml`, `brief.md`, `sketch-*.png`, and the
 optional `reference/` directory with `reference.json`, `reference.ply`, and
-`reference-sections.png`); also reject unchanged template placeholders such as
+`reference-sections.png`, plus an optional schema-validated `aero_table/`
+directory containing `manifest.yaml`, `body.csv`, `ruddervator.csv`,
+`aileron.csv`, and `quarantine.csv`); also reject unchanged template placeholders such as
 `new-aero-concept` or its starter notes. Publish with one same-filesystem
 `os.replace(staging_dir, designs/<name>)` only while the target is still
 absent. Remove the staging directory on any failure. Never expose a partially

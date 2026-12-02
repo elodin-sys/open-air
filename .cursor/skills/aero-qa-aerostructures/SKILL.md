@@ -20,7 +20,8 @@ Non-negotiables for this repo:
   `openair.mission.balance`, and the flat VLM needs the thin-airfoil `cm_ac`
   added for cambered sections.
 - Trim gates in `aero.json`: `trim.converged`, selected control within ~1° of
-  spec (tailless washout, fallback-tail incidence, or elevon deflection with
+  spec (tailless washout, fallback-tail incidence, equivalent high-cant
+  V-tail incidence, or elevon deflection with
   `elevon_within_travel` and `twist_frozen` true), `|cm_residual| < 0.005`,
   and `stability.sm_full/.sm_reserve` inside the mission band (measured from
   dCM/dCL, not the geometric model).

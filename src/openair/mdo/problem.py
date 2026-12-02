@@ -8,7 +8,8 @@ Design intent (see docs/guidebook/_research/qa-audit.md):
   envelope instead of designing to arbitrary bounds.
 - Balance is physical: component-CG buildup, neutral point at the calibrated
   wing AC, static margin constrained at full AND reserve fuel.
-- Trim is enforced: washout must match the tailless trim requirement.
+- Trim is enforced: washout or the declared conventional/V-tail incidence
+  must match the low-order requirement and independent OAS solve.
 - Stall speed is capped (documented CLmax assumption).
 - After optimization the chosen point is re-verified with OpenAeroStruct
   (pitch trim + wingbox at limit load); the stage fails if verification fails.
@@ -34,6 +35,7 @@ from openair.controls import (
     pitch_trim_control,
     set_pitch_trim_deflection,
     trim_control_values,
+    vtail_longitudinal_active,
     within_travel,
 )
 from openair.geometry.packing import packing_report
@@ -101,8 +103,13 @@ def dv_bounds_for(spec: VehicleSpec) -> dict[str, tuple[float, float]]:
         )
     env = spec.sketch
     if env is None:
-        if spec.htail.span_m > 0.05:
-            bounds["htail_incidence"] = (-10.0, 10.0)
+        control = pitch_trim_control(spec)
+        if control in {"tail_incidence", "vtail_incidence"}:
+            bounds[
+                "htail_incidence"
+                if control == "tail_incidence"
+                else "vtail_incidence"
+            ] = (-10.0, 10.0)
             bounds.pop("twist_root", None)
             bounds.pop("twist_tip", None)
         return bounds
@@ -211,8 +218,11 @@ def dv_bounds_for(spec: VehicleSpec) -> dict[str, tuple[float, float]]:
             (spec.vtail.x_le_m - 0.15 * length, spec.vtail.x_le_m + 0.15 * length),
             (0.0, length),
         )
-    if spec.htail.span_m > 0.05:
-        bounds["htail_incidence"] = (-10.0, 10.0)
+    control = pitch_trim_control(spec)
+    if control in {"tail_incidence", "vtail_incidence"}:
+        bounds[
+            "htail_incidence" if control == "tail_incidence" else "vtail_incidence"
+        ] = (-10.0, 10.0)
         # Tail incidence is the pitch-control DV in this topology. The
         # low-order MDA has no independent wing-twist response once the
         # tail is enabled, so exposing twist would permit arbitrary
@@ -259,6 +269,8 @@ def _apply_dvs(base: VehicleSpec, inputs) -> VehicleSpec:
         spec.vtail.x_le_m = _f(inputs["fin_x_le"])
     if "htail_incidence" in inputs:
         spec.htail.incidence_deg = _f(inputs["htail_incidence"])
+    if "vtail_incidence" in inputs:
+        spec.vtail.incidence_deg = _f(inputs["vtail_incidence"])
     return spec
 
 
@@ -312,6 +324,8 @@ def evaluate_design(spec: VehicleSpec) -> dict[str, float]:
     washout = spec.wing.twist_root_deg - spec.wing.twist_tip_deg
     if bal.trim_control == "elevon" and bal.elevon_required_deg is not None:
         trim_gap = float(bal.elevon_spec_deg or 0.0) - float(bal.elevon_required_deg)
+    elif bal.vtail_incidence_required_deg is not None:
+        trim_gap = spec.vtail.incidence_deg - bal.vtail_incidence_required_deg
     elif bal.tail_incidence_required_deg is not None:
         trim_gap = spec.htail.incidence_deg - bal.tail_incidence_required_deg
     else:
@@ -343,6 +357,11 @@ def evaluate_design(spec: VehicleSpec) -> dict[str, float]:
         "tail_incidence_required_deg": (
             bal.tail_incidence_required_deg
             if bal.tail_incidence_required_deg is not None
+            else 0.0
+        ),
+        "vtail_incidence_required_deg": (
+            bal.vtail_incidence_required_deg
+            if bal.vtail_incidence_required_deg is not None
             else 0.0
         ),
         "elevon_required_deg": (
@@ -524,7 +543,9 @@ def _is_feasible(c: dict[str, Any], spec: VehicleSpec | None = None) -> bool:
     # closed-form elevon model shares the wider band for the same reason.
     trim_gap_limit = (
         1.5
-        if spec is not None and pitch_trim_control(spec) in {"tail_incidence", "elevon"}
+        if spec is not None
+        and pitch_trim_control(spec)
+        in {"tail_incidence", "vtail_incidence", "elevon"}
         else 0.75
     )
     reproduction = bool(
@@ -612,6 +633,7 @@ def _spec_dvs(spec: VehicleSpec) -> dict[str, float]:
         "fin_cant": spec.vtail.cant_deg,
         "fin_x_le": spec.vtail.x_le_m,
         "htail_incidence": spec.htail.incidence_deg,
+        "vtail_incidence": spec.vtail.incidence_deg,
     }
 
 
@@ -783,7 +805,11 @@ def _recalibrated_constants(
     """Infer target-sweep balance constants from one OAS-verified design."""
     import math
 
-    from openair.mission.balance import horizontal_tail_aero, thin_airfoil_props
+    from openair.mission.balance import (
+        horizontal_tail_aero,
+        thin_airfoil_props,
+        vtail_longitudinal_aero,
+    )
 
     measured = verify.get("stability_measured") or {}
     trim = verify.get("aero_trim") or {}
@@ -798,17 +824,28 @@ def _recalibrated_constants(
     ratio = current_tan / reference_tan if abs(reference_tan) > 1e-6 else 1.0
     abs_ratio = max(abs(ratio), 1e-6)
     calibrated_wing_ac = float(x_np)
+    control = pitch_trim_control(spec)
+    tails = []
     if spec.htail.span_m > 0.05:
-        tail = horizontal_tail_aero(spec)
-        wing_weight = tail["wing_lift_slope_per_rad"] * spec.wing.area_m2
-        tail_weight = (
-            tail["dynamic_pressure_ratio"]
-            * tail["tail_lift_slope_per_rad"]
-            * (1.0 - tail["downwash_gradient"])
-            * spec.htail.area_m2
-        )
+        tails.append(horizontal_tail_aero(spec))
+    if vtail_longitudinal_active(spec):
+        tails.append(vtail_longitudinal_aero(spec))
+    if tails:
+        wing_weight = tails[0]["wing_lift_slope_per_rad"] * spec.wing.area_m2
+        tail_rows = [
+            (
+                tail["dynamic_pressure_ratio"]
+                * tail["tail_lift_slope_per_rad"]
+                * (1.0 - tail["downwash_gradient"])
+                * tail["alpha_area_m2"],
+                tail["x_ac_m"],
+            )
+            for tail in tails
+        ]
+        tail_weight = sum(weight for weight, _ in tail_rows)
         calibrated_wing_ac = (
-            float(x_np) * (wing_weight + tail_weight) - tail_weight * tail["x_ac_m"]
+            float(x_np) * (wing_weight + tail_weight)
+            - sum(weight * x_ac for weight, x_ac in tail_rows)
         ) / max(wing_weight, 1e-9)
     np_shift = (
         (calibrated_wing_ac - spec.wing.x_le_mac_m) / spec.wing.mac_m - 0.25
@@ -816,7 +853,7 @@ def _recalibrated_constants(
 
     cm_washout = spec.solver.cm_washout_per_deg
     if (
-        spec.htail.span_m <= 0.05
+        control == "wing_twist"
         and isinstance(washout, (int, float))
         and abs(float(washout) * ratio) > 1e-5
     ):
@@ -835,10 +872,15 @@ def _recalibrated_tail_incidence_offset(
     verify: dict[str, Any],
     modeled_incidence_deg: float | None,
 ) -> float:
-    """Shift the low-order fallback-tail trim target onto the OAS solution."""
-    if spec.htail.span_m <= 0.05:
+    """Shift the active low-order tail-incidence target onto the OAS solution."""
+    control = pitch_trim_control(spec)
+    if control not in {"tail_incidence", "vtail_incidence"}:
         return spec.solver.tail_incidence_offset_deg
-    measured = (verify.get("aero_trim") or {}).get("tail_incidence_trim_deg")
+    measured = (verify.get("aero_trim") or {}).get(
+        "vtail_incidence_trim_deg"
+        if control == "vtail_incidence"
+        else "tail_incidence_trim_deg"
+    )
     if not isinstance(measured, (int, float)) or not isinstance(
         modeled_incidence_deg, (int, float)
     ):
@@ -950,8 +992,11 @@ def _run_calibrated_branch(
             best["mtow_kg"],
             best["dvs"]["fuel"],
         )
+        active_control = pitch_trim_control(recalibrated_spec)
         tail_incidence_model_before_offset = (
-            recalibrated_balance.tail_incidence_required_deg
+            recalibrated_balance.vtail_incidence_required_deg
+            if active_control == "vtail_incidence"
+            else recalibrated_balance.tail_incidence_required_deg
         )
         new_tail_offset = _recalibrated_tail_incidence_offset(
             recalibrated_spec,
@@ -1000,13 +1045,18 @@ def _run_calibrated_branch(
                 "tail_incidence_offset_deg_before": old_tail_offset,
                 "tail_incidence_offset_deg_after": new_tail_offset,
                 "tail_incidence_oas_deg": (verify.get("aero_trim") or {}).get(
-                    "tail_incidence_trim_deg"
+                    "vtail_incidence_trim_deg"
+                    if active_control == "vtail_incidence"
+                    else "tail_incidence_trim_deg"
                 ),
+                "tail_incidence_control": active_control,
                 "tail_incidence_model_before_offset_deg": (
                     tail_incidence_model_before_offset
                 ),
                 "tail_incidence_model_after_offset_deg": (
-                    recalibrated_balance.tail_incidence_required_deg
+                    recalibrated_balance.vtail_incidence_required_deg
+                    if active_control == "vtail_incidence"
+                    else recalibrated_balance.tail_incidence_required_deg
                 ),
                 "dash_mps": best.get("dash_mps"),
                 "dash_delta_fraction": dash_delta_fraction,
@@ -1043,6 +1093,7 @@ def _run_calibrated_branch(
     trim_data = verify.get("aero_trim") or {}
     trim_washout = trim_data.get("washout_trim_deg")
     trim_incidence = trim_data.get("tail_incidence_trim_deg")
+    trim_vtail_incidence = trim_data.get("vtail_incidence_trim_deg")
     trim_elevon = trim_data.get("elevon_trim_deg")
     published_control = False
     branch_control = pitch_trim_control(opt_spec)
@@ -1057,6 +1108,15 @@ def _run_calibrated_branch(
     ):
         opt_spec.htail.incidence_deg = float(round(trim_incidence, 2))
         best["dvs"]["htail_incidence"] = opt_spec.htail.incidence_deg
+        published_control = True
+    elif (
+        best is not None
+        and verify.get("ok")
+        and branch_control == "vtail_incidence"
+        and isinstance(trim_vtail_incidence, (int, float))
+    ):
+        opt_spec.vtail.incidence_deg = float(round(trim_vtail_incidence, 2))
+        best["dvs"]["vtail_incidence"] = opt_spec.vtail.incidence_deg
         published_control = True
     elif (
         best is not None
@@ -1194,6 +1254,14 @@ def _branch_rank(result: dict[str, Any]) -> tuple[bool, bool, bool, float]:
     )
 
 
+def _branch_topology(spec: VehicleSpec) -> str:
+    if spec.htail.span_m > 0.05:
+        return "htail"
+    if pitch_trim_control(spec) == "vtail_incidence":
+        return "vtail"
+    return "tailless"
+
+
 def _branch_record(
     name: str,
     result: dict[str, Any],
@@ -1256,7 +1324,12 @@ def _constraint_failures(
 ) -> list[str]:
     lo = spec.mission.static_margin_min
     hi = spec.mission.static_margin_max
-    trim_gap_limit = 1.5 if spec.htail.span_m > 0.05 else 0.75
+    trim_gap_limit = (
+        1.5
+        if pitch_trim_control(spec)
+        in {"tail_incidence", "vtail_incidence", "elevon"}
+        else 0.75
+    )
     checks = (
         (
             "endurance",
@@ -1360,8 +1433,7 @@ def _departure_audit(
                 branch
                 for branch in branches
                 if branch["airfoil"] == delivered.wing.airfoil
-                and branch["topology"]
-                == ("htail" if delivered.htail.span_m > 0.05 else "tailless")
+                and branch["topology"] == _branch_topology(delivered)
             ),
             {},
         )
@@ -1378,7 +1450,10 @@ def _departure_audit(
                 "branch_ok": selected.get("ok"),
             }
         )
-    if source.htail.span_m <= 0.05 and delivered.htail.span_m > 0.05:
+    if (
+        _branch_topology(source) == "tailless"
+        and delivered.htail.span_m > 0.05
+    ):
         departures.append(
             {
                 "parameter": "horizontal_tail_topology",
@@ -1533,6 +1608,12 @@ def _run_reproduction_branch(
     ):
         delivered.htail.incidence_deg = float(bal.tail_incidence_required_deg)
     elif (
+        control == "vtail_incidence"
+        and isinstance(bal.vtail_incidence_required_deg, (int, float))
+        and abs(float(bal.vtail_incidence_required_deg)) <= 10.0
+    ):
+        delivered.vtail.incidence_deg = float(bal.vtail_incidence_required_deg)
+    elif (
         control == "elevon"
         and pitch_surface is not None
         and isinstance(bal.elevon_required_deg, (int, float))
@@ -1605,6 +1686,7 @@ def _run_reproduction_branch(
     # serialized setting.
     aero_trim = verify.get("aero_trim") or {}
     trim_incidence = aero_trim.get("tail_incidence_trim_deg")
+    trim_vtail_incidence = aero_trim.get("vtail_incidence_trim_deg")
     trim_elevon = aero_trim.get("elevon_trim_deg")
     if (
         control == "tail_incidence"
@@ -1612,6 +1694,17 @@ def _run_reproduction_branch(
         and abs(float(trim_incidence)) <= 10.0
     ):
         delivered.htail.incidence_deg = float(round(trim_incidence, 4))
+        metrics = evaluate_design(delivered)
+        best.update(metrics)
+        best["dvs"] = _spec_dvs(delivered)
+        best["feasible"] = _is_feasible(best, delivered)
+        verify = _verify_with_oas(delivered, best, source_spec)
+    elif (
+        control == "vtail_incidence"
+        and isinstance(trim_vtail_incidence, (int, float))
+        and abs(float(trim_vtail_incidence)) <= 10.0
+    ):
+        delivered.vtail.incidence_deg = float(round(trim_vtail_incidence, 4))
         metrics = evaluate_design(delivered)
         best.update(metrics)
         best["dvs"] = _spec_dvs(delivered)
@@ -1655,10 +1748,17 @@ def _run_reproduction_branch(
             "frozen_coordinates": [
                 key
                 for key in _spec_dvs(source_spec)
-                if not (control == "tail_incidence" and key == "htail_incidence")
+                if not (
+                    (control == "tail_incidence" and key == "htail_incidence")
+                    or (
+                        control == "vtail_incidence"
+                        and key == "vtail_incidence"
+                    )
+                )
             ],
             "allowed_control": {
                 "tail_incidence": "htail_incidence",
+                "vtail_incidence": "vtail_incidence",
                 "elevon": "elevon_deflection",
                 "wing_twist": None,
             }[control],
@@ -1695,7 +1795,7 @@ def run_mdo_stage(
         spec.sketch is not None and spec.sketch.treatment == "reproduction"
     )
     if reproduction:
-        topology = "htail" if primary_spec.htail.span_m > 0.05 else "tailless"
+        topology = _branch_topology(primary_spec)
         result = _run_reproduction_branch(
             primary_spec,
             spec,
@@ -1714,7 +1814,7 @@ def run_mdo_stage(
         for index, airfoil in enumerate(airfoils):
             branch_spec = primary_spec.model_copy(deep=True)
             branch_spec.wing.airfoil = airfoil
-            topology = "htail" if branch_spec.htail.span_m > 0.05 else "tailless"
+            topology = _branch_topology(branch_spec)
             name = f"{topology}-{airfoil}"
             result = _run_calibrated_branch(
                 branch_spec,
@@ -1725,7 +1825,11 @@ def run_mdo_stage(
             branch_results.append((name, topology, airfoil, result))
 
     successful_primary = [item for item in branch_results if item[3].get("ok")]
-    if inspiration and primary_spec.htail.span_m <= 0.05 and not successful_primary:
+    if (
+        inspiration
+        and _branch_topology(primary_spec) == "tailless"
+        and not successful_primary
+    ):
         diagnostic = max(branch_results, key=lambda item: _branch_rank(item[3]))
         repaired = _enable_htail_fallback(diagnostic[3]["_optimized_spec"])
         name = f"htail-{repaired.wing.airfoil}"
@@ -1868,6 +1972,7 @@ def _verify_with_oas(
             best["dvs"]["fuel"],
         )
         tail_enabled = opt_spec.htail.span_m > 0.05
+        vtail_enabled = vtail_longitudinal_active(opt_spec)
         trim_values = trim_control_values(opt_spec, trim)
         trim_control_gap = float(trim_values["gap_deg"])
         return {
@@ -1881,6 +1986,12 @@ def _verify_with_oas(
                 "tail_incidence_trim_deg": trim.get("tail_incidence_trim_deg"),
                 "tail_incidence_spec_deg": (
                     opt_spec.htail.incidence_deg if tail_enabled else None
+                ),
+                "vtail_incidence_trim_deg": trim.get(
+                    "vtail_incidence_trim_deg"
+                ),
+                "vtail_incidence_spec_deg": (
+                    opt_spec.vtail.incidence_deg if vtail_enabled else None
                 ),
                 "elevon_trim_deg": trim.get("elevon_trim_deg"),
                 "elevon_spec_deg": (

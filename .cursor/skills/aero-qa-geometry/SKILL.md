@@ -48,6 +48,9 @@ Non-negotiables for this repo:
   never restore the old ±0.12 m bounding slab / 60 mm floor. Extensions are
   reproduction-only. Fairings and root extensions are loft-only and must be
   absent from VSPAERO lifting sets.
+- For a longitudinally active twin V-tail, require equal root/tip incidence
+  read-back on both exposed fins. The X-roll remains `90-cant` / `90+cant`;
+  incidence never rotates a buried root extension.
 - Packing: payload bay must clear the engine compartment front
   (`L - 0.20 - engine_length - 0.05`) and fuel volume must fit wing tanks +
   fuselage leftover (`packing_report`).

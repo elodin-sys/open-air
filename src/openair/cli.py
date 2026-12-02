@@ -89,6 +89,10 @@ def promote_design(design_path: str | Path, new_name: str) -> Path:
             f"Optimized design not found: {optimized_yaml}. Run the pipeline first."
         )
     optimized = load_fixed_wing_spec(optimized_yaml)
+    if optimized.aero_table is not None:
+        from openair.aero.external_table import load_external_aero_table
+
+        load_external_aero_table(optimized)
     destination = DESIGNS_DIR / promoted_name
     if destination.exists():
         raise FileExistsError(
@@ -129,6 +133,10 @@ def promote_design(design_path: str | Path, new_name: str) -> Path:
                 # exactly as it grounded the source concept.
                 shutil.copytree(reference_dir, staging / "reference")
                 copied_sketches.append("reference/")
+            aero_table_dir = source_bundle / "aero_table"
+            if optimized.aero_table is not None and aero_table_dir.is_dir():
+                shutil.copytree(aero_table_dir, staging / "aero_table")
+                copied_sketches.append("aero_table/")
         prior_brief = source_bundle / "brief.md"
         prior_text = (
             prior_brief.read_text(encoding="utf-8")

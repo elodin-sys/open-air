@@ -86,6 +86,13 @@ Studio preview all use this policy.
 Non-reproduction designs retain the historical root with no auxiliary
 extension; mesh truth may still reject a detached source.
 
+Highly canted twin fins may also carry equivalent whole-panel pitch incidence.
+`vtail.incidence_deg` is written as equal root/tip section twist before the
+proven X-roll (`90-cant` right, `90+cant` left) and is read back on both fins.
+It never applies to buried root extensions. Exposed fins enter longitudinal
+OAS/VSPAERO lifting sets when their cant gives a horizontal projection;
+`vtail*_root` remains loft-only and non-lifting.
+
 `fuselage.fairings` is available only to measured reproductions. Each fairing
 uses 4–8 point/ellipse/split-super-ellipse stations in the main fuselage x/L
 frame. `max_width_loc=-1` puts maximum width at the lower edge, forming a dome

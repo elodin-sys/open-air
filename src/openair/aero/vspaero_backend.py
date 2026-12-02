@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from openair.controls import vtail_longitudinal_active
 from openair.geometry.openvsp_model import VSP_LOCK
 from openair.paths import configure_runtime
 from openair.schemas import VehicleSpec
@@ -203,12 +204,13 @@ def _run_vspaero_unlocked(
             vsp.DeleteVSPAEROControlSurfaceGroup(index)
         vsp.Update()
 
-        # Compare the same lifting surfaces OAS uses. Canted fins stay
-        # excluded because their thin-thin junction produces degenerate loops,
-        # but a fallback horizontal tail must be included in both solvers.
+        # Compare the same exposed lifting surfaces OAS uses. Buried root
+        # extensions remain excluded from every aerodynamic set.
         thin_set = getattr(vsp, "SET_FIRST_USER", 3)
         thick_set = thin_set + 1
         lifting_names = {"wing"}
+        if vtail_longitudinal_active(spec) and not hybrid_wing_body_only:
+            lifting_names.update({"vtailr", "vtaill"})
         if spec.htail.span_m > 0.05 and not hybrid_wing_body_only:
             lifting_names.add("htail")
         thick_names: set[str] = set()

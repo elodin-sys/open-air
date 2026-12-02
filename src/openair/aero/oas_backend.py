@@ -13,6 +13,7 @@ from openair.aero.oas_common import (
     extra_cd0,
     flight_state,
     htail_surface_dict,
+    vtail_surface_dict,
     wing_surface_dict,
 )
 from openair.atmosphere import isa
@@ -22,6 +23,7 @@ from openair.controls import (
     pitch_trim_control,
     set_pitch_trim_deflection,
     trim_control_values,
+    vtail_longitudinal_active,
 )
 from openair.mission.engine import operate
 from openair.mission.mass import closed_mass_breakdown
@@ -82,6 +84,13 @@ def run_vlm(
         elevon_deflection_deg=elevon_deflection_deg,
     )
     surfaces = [surf]
+    if vtail_longitudinal_active(spec):
+        surfaces.extend(
+            [
+                vtail_surface_dict(spec, 1),
+                vtail_surface_dict(spec, -1),
+            ]
+        )
     if spec.htail.span_m > 0.05:
         surfaces.append(htail_surface_dict(spec))
     x_ref = spec.wing.x_ac_m if x_ref_m is None else float(x_ref_m)
@@ -95,9 +104,8 @@ def run_vlm(
     iv.add_output("rho", val=flt["rho"], units="kg/m**3")
     iv.add_output("cg", val=np.array([x_ref, 0.0, 0.0]), units="m")
     prob.model.add_subsystem("iv", iv, promotes=["*"])
-    prob.model.add_subsystem("wing", Geometry(surface=surf))
-    if len(surfaces) > 1:
-        prob.model.add_subsystem("htail", Geometry(surface=surfaces[1]))
+    for surface in surfaces:
+        prob.model.add_subsystem(surface["name"], Geometry(surface=surface))
     prob.model.add_subsystem(
         "aero",
         AeroPoint(
@@ -106,9 +114,8 @@ def run_vlm(
         ),
         promotes_inputs=["v", "alpha", "Mach_number", "re", "rho", "cg"],
     )
-    _connect_aero(prob)
-    if len(surfaces) > 1:
-        _connect_aero(prob, "htail")
+    for surface in surfaces:
+        _connect_aero(prob, surface["name"])
     prob.setup()
     with np.errstate(divide="ignore", invalid="ignore"):
         prob.run_model()
@@ -138,7 +145,7 @@ def run_vlm(
             "CL": float(np.ravel(prob.get_val(f"aero.{name}_perf.CL"))[0]),
             "CDi": surface_cdi,
         }
-    return {
+    result = {
         "CL": cl,
         "CD": cd,
         "CDi": cdi * reference_scale,
@@ -166,6 +173,7 @@ def run_vlm(
             )
         ),
     }
+    return result
 
 
 def measure_neutral_point(
@@ -188,7 +196,7 @@ def trim_pitch(
     cm_offset: float = 0.0,
     max_washout_deg: float = 10.0,
 ) -> dict[str, Any]:
-    """Solve lift and pitch using wing twist, tail incidence, or an elevon.
+    """Solve lift and pitch using twist, conventional/V-tail incidence, or elevon.
 
     cm_offset carries the section cm_ac (camber) that the flat VLM cannot see.
     Outer secant on the active control, inner lift trim via trim_alpha. The
@@ -202,7 +210,7 @@ def trim_pitch(
     the search allows ``twist_tip`` on both sides of the root.
     """
     control_mode = pitch_trim_control(spec)
-    tail_enabled = control_mode == "tail_incidence"
+    incidence_control = control_mode in {"tail_incidence", "vtail_incidence"}
     section_scale = 1.0
 
     if control_mode == "elevon":
@@ -218,7 +226,10 @@ def trim_pitch(
 
     def cm_at_incidence(incidence_deg: float) -> tuple[float, dict[str, Any]]:
         s = spec.model_copy(deep=True)
-        s.htail.incidence_deg = incidence_deg
+        if control_mode == "vtail_incidence":
+            s.vtail.incidence_deg = incidence_deg
+        else:
+            s.htail.incidence_deg = incidence_deg
         res = trim_alpha(
             s,
             altitude_m,
@@ -229,9 +240,14 @@ def trim_pitch(
         )
         return res["CM"][1] + cm_offset * section_scale, res
 
-    if tail_enabled:
+    if incidence_control:
         lo_i, hi_i = -10.0, 10.0
-        i0 = min(max(spec.htail.incidence_deg, lo_i), hi_i)
+        incidence_spec = (
+            spec.vtail.incidence_deg
+            if control_mode == "vtail_incidence"
+            else spec.htail.incidence_deg
+        )
+        i0 = min(max(incidence_spec, lo_i), hi_i)
         c0, r0 = cm_at_incidence(i0)
         best_i, best_c, best_r = i0, c0, r0
         i1 = min(max(i0 + (-1.5 if c0 > 0.0 else 1.5), lo_i), hi_i)
@@ -255,11 +271,24 @@ def trim_pitch(
         return {
             **best_r,
             "trim_converged": bool(converged and best_r.get("trimmed", False)),
-            "trim_control": "tail_incidence",
-            "tail_incidence_trim_deg": best_i,
-            "tail_incidence_spec_deg": spec.htail.incidence_deg,
+            "trim_control": control_mode,
+            "tail_incidence_trim_deg": (
+                best_i if control_mode == "tail_incidence" else None
+            ),
+            "tail_incidence_spec_deg": (
+                spec.htail.incidence_deg if control_mode == "tail_incidence" else None
+            ),
+            "vtail_incidence_trim_deg": (
+                best_i if control_mode == "vtail_incidence" else None
+            ),
+            "vtail_incidence_spec_deg": (
+                spec.vtail.incidence_deg
+                if control_mode == "vtail_incidence"
+                else None
+            ),
             "twist_tip_trim_deg": spec.wing.twist_tip_deg,
             "washout_trim_deg": washout,
+            "twist_frozen": True,
             "cm_residual": float(best_c),
             "cm_offset_section": cm_offset,
             "x_cg_m": x_cg_m,
@@ -296,6 +325,8 @@ def trim_pitch(
         "trim_control": "wing_twist",
         "tail_incidence_trim_deg": None,
         "tail_incidence_spec_deg": None,
+        "vtail_incidence_trim_deg": None,
+        "vtail_incidence_spec_deg": None,
         "twist_tip_trim_deg": best_t,
         "washout_trim_deg": spec.wing.twist_root_deg - best_t,
         "cm_residual": float(best_c),
@@ -420,6 +451,8 @@ def _trim_pitch_elevon(
         "dcl_ddelta_fixed_alpha_per_deg": dcl_ddelta_fixed,
         "tail_incidence_trim_deg": None,
         "tail_incidence_spec_deg": None,
+        "vtail_incidence_trim_deg": None,
+        "vtail_incidence_spec_deg": None,
         "twist_tip_trim_deg": spec.wing.twist_tip_deg,
         "washout_trim_deg": washout,
         "twist_frozen": True,
@@ -504,6 +537,16 @@ def run_aero_stage(spec: VehicleSpec, outdir: Path) -> dict[str, Any]:
     ):
         analysis_spec = spec.model_copy(deep=True)
         set_pitch_trim_deflection(analysis_spec, float(cruise["elevon_trim_deg"]))
+    elif cruise.get("trim_control") == "tail_incidence" and isinstance(
+        cruise.get("tail_incidence_trim_deg"), (int, float)
+    ):
+        analysis_spec = spec.model_copy(deep=True)
+        analysis_spec.htail.incidence_deg = float(cruise["tail_incidence_trim_deg"])
+    elif cruise.get("trim_control") == "vtail_incidence" and isinstance(
+        cruise.get("vtail_incidence_trim_deg"), (int, float)
+    ):
+        analysis_spec = spec.model_copy(deep=True)
+        analysis_spec.vtail.incidence_deg = float(cruise["vtail_incidence_trim_deg"])
     dash = trim_alpha(
         analysis_spec,
         spec.mission.dash_altitude_m,
@@ -603,11 +646,12 @@ def run_aero_stage(spec: VehicleSpec, outdir: Path) -> dict[str, Any]:
         pass
 
     tail_enabled = spec.htail.span_m > 0.05
+    vtail_enabled = vtail_longitudinal_active(spec)
     trim_values = trim_control_values(spec, cruise)
     trim_gap = float(trim_values["gap_deg"])
     trim_ok = bool(cruise.get("trim_converged")) and trim_gap <= 1.0
     pitch_surface = pitch_control_surface(spec)
-    return {
+    result = {
         "ok": cruise_eng.thrust_available_n >= cruise["drag_n"]
         and dash["trimmed"]
         and trim_ok
@@ -670,6 +714,10 @@ def run_aero_stage(spec: VehicleSpec, outdir: Path) -> dict[str, Any]:
             "tail_incidence_spec_deg": (
                 spec.htail.incidence_deg if tail_enabled else None
             ),
+            "vtail_incidence_trim_deg": cruise.get("vtail_incidence_trim_deg"),
+            "vtail_incidence_spec_deg": (
+                spec.vtail.incidence_deg if vtail_enabled else None
+            ),
             "elevon_surface_id": cruise.get("elevon_surface_id"),
             "elevon_trim_deg": cruise.get("elevon_trim_deg"),
             "elevon_spec_deg": (
@@ -729,3 +777,27 @@ def run_aero_stage(spec: VehicleSpec, outdir: Path) -> dict[str, Any]:
             spec, isa(spec.mission.cruise_altitude_m), v_c
         ).cd_components,
     }
+    if spec.aero_table is not None:
+        from openair.aero.external_table import write_external_aero_comparison
+
+        try:
+            result["aero_table_comparison"] = write_external_aero_comparison(
+                spec,
+                outdir,
+                lambda mach, alpha: run_vlm(
+                    analysis_spec,
+                    0.0,
+                    max(mach * 340.0, 1.0),
+                    alpha,
+                    x_ref_m=analysis_spec.wing.x_ac_m,
+                    mach_number=mach,
+                ),
+            )
+        except Exception as exc:
+            result["aero_table_comparison"] = {
+                "ok": False,
+                "gating": False,
+                "scoring": "refused",
+                "reason": str(exc),
+            }
+    return result

@@ -24,7 +24,9 @@ Non-negotiables for this repo:
   (audit F5); ordinary optimization may not widen them.
 - Inspiration optimization must retain smooth Vv lower/upper constraints and
   `fin_te_overhang_m <= 0`, evaluate 0012/2412/4412 branches, and enable the
-  horizontal-tail fallback only when every tailless branch fails.
+  horizontal-tail fallback only when every wing-twist tailless branch fails.
+  A source high-cant V-tail trims with `vtail.incidence_deg` and may not grow
+  a second conventional tail.
 - The delivered weight is always 1.0. Confirm `fidelity_sweep` records
   2.0/1.0/0.25 and every soft-prior departure has a clamp-study reason in
   `sketch_departures`.

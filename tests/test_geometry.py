@@ -270,6 +270,7 @@ def test_measured_twin_fin_root_is_built_and_read_back_exactly(tmp_path):
     spec.vtail.root_attachment = "measured"
     spec.vtail.y_root_m = float(derived["y_m"]) + 0.02
     spec.vtail.z_root_m = float(derived["z_m"]) + 0.01
+    spec.vtail.incidence_deg = 3.0
 
     result = run_geometry_stage(spec, tmp_path)
     vsp_info = result["openvsp"]
@@ -295,6 +296,10 @@ def test_measured_twin_fin_root_is_built_and_read_back_exactly(tmp_path):
     assert left["y_root_m"] == pytest.approx(-spec.vtail.y_root_m)
     assert right["z_root_m"] == pytest.approx(spec.vtail.z_root_m)
     assert left["z_root_m"] == pytest.approx(spec.vtail.z_root_m)
+    assert right["incidence_root_deg"] == pytest.approx(3.0)
+    assert right["incidence_tip_deg"] == pytest.approx(3.0)
+    assert left["incidence_root_deg"] == pytest.approx(3.0)
+    assert left["incidence_tip_deg"] == pytest.approx(3.0)
     assert vsp_info["readback"]["vtail_root_extensions_match"]
     assert len(vsp_info["readback"]["vtail_root_extensions"]) == 2
     checks = {item["name"]: item for item in vsp_info["mesh_checks"]["checks"]}

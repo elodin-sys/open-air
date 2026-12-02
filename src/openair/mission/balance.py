@@ -7,8 +7,8 @@ explicit:
 
 - component CG buildup with documented station assumptions
 - wing/body neutral point = 25% MAC + a sweep-scaled `solver.np_shift_mac`, or
-  an opt-in same-run VSPAERO component result; an explicit horizontal tail is
-  then combined by lift-curve-slope weighting
+  an opt-in same-run VSPAERO component result; conventional and canted V-tail
+  lifting surfaces are then combined by lift-curve-slope weighting
 - static margin at full fuel and at reserve fuel (CG travel)
 - washout required to trim: Cm_np(washout) + cm_ac(section) = SM * CL_cruise,
   with sweep-scaled `solver.cm_washout_per_deg` (OAS-calibrated at the sketch
@@ -46,7 +46,9 @@ from openair.controls import (
     pitch_control_surface,
     pitch_trim_control,
     te_down_deg,
+    vtail_longitudinal_active,
 )
+from openair.geometry.fin_attachment import fin_attachment
 from openair.geometry.packing import wing_tank_volume_m3
 from openair.mission.mass import MassBreakdown, breakdown
 from openair.schemas import ControlSurfaceSpec, VehicleSpec
@@ -92,26 +94,37 @@ def _sweep_calibration_ratio(spec: VehicleSpec) -> float:
 
 
 def neutral_point_x(spec: VehicleSpec) -> float:
-    """Wing-only or wing-plus-tail neutral point."""
+    """Lift-slope-weighted neutral point for every longitudinal surface."""
     w = spec.wing
     if spec.solver.wing_body_np_mac is not None:
         wing_ac = w.x_le_mac_m + spec.solver.wing_body_np_mac * w.mac_m
     else:
         shift = spec.solver.np_shift_mac * abs(_sweep_calibration_ratio(spec))
         wing_ac = w.x_le_mac_m + (0.25 + shift) * w.mac_m
-    if spec.htail.span_m <= 0.05:
-        return wing_ac
-    tail = horizontal_tail_aero(spec)
-    wing_weight = tail["wing_lift_slope_per_rad"] * w.area_m2
-    tail_weight = (
-        tail["dynamic_pressure_ratio"]
-        * tail["tail_lift_slope_per_rad"]
-        * (1.0 - tail["downwash_gradient"])
-        * spec.htail.area_m2
-    )
-    return (wing_weight * wing_ac + tail_weight * tail["x_ac_m"]) / max(
-        wing_weight + tail_weight, 1e-9
-    )
+    wing_slope = _wing_lift_slope_per_rad(spec)
+    weighted_x = wing_slope * w.area_m2 * wing_ac
+    total_weight = wing_slope * w.area_m2
+    if spec.htail.span_m > 0.05:
+        tail = horizontal_tail_aero(spec)
+        weight = (
+            tail["dynamic_pressure_ratio"]
+            * tail["tail_lift_slope_per_rad"]
+            * (1.0 - tail["downwash_gradient"])
+            * tail["alpha_area_m2"]
+        )
+        weighted_x += weight * tail["x_ac_m"]
+        total_weight += weight
+    if vtail_longitudinal_active(spec):
+        tail = vtail_longitudinal_aero(spec)
+        weight = (
+            tail["dynamic_pressure_ratio"]
+            * tail["tail_lift_slope_per_rad"]
+            * (1.0 - tail["downwash_gradient"])
+            * tail["alpha_area_m2"]
+        )
+        weighted_x += weight * tail["x_ac_m"]
+        total_weight += weight
+    return weighted_x / max(total_weight, 1e-9)
 
 
 def _lift_curve_slope_per_rad(aspect_ratio: float) -> float:
@@ -120,25 +133,19 @@ def _lift_curve_slope_per_rad(aspect_ratio: float) -> float:
     return 2.0 * math.pi * ar / (2.0 + math.sqrt(4.0 + ar**2))
 
 
-def horizontal_tail_aero(spec: VehicleSpec) -> dict[str, float]:
-    """Documented low-order horizontal-tail geometry and effectiveness."""
-    h = spec.htail
-    taper = h.taper
-    area = max(h.area_m2, 1e-9)
-    mac = (2.0 / 3.0) * h.root_chord_m * (1.0 + taper + taper**2) / (1.0 + taper)
-    y_mac = (h.span_m / 6.0) * (1.0 + 2.0 * taper) / (1.0 + taper)
-    x_ac = h.x_le_m + y_mac * math.tan(math.radians(h.le_sweep_deg)) + 0.25 * mac
-    wing_lift_slope = _lift_curve_slope_per_rad(spec.wing.aspect_ratio)
+def _wing_lift_slope_per_rad(spec: VehicleSpec) -> float:
     if spec.solver.wing_body_cl_alpha_per_deg is not None:
-        wing_lift_slope = spec.solver.wing_body_cl_alpha_per_deg * 180.0 / math.pi
+        return spec.solver.wing_body_cl_alpha_per_deg * 180.0 / math.pi
+    return _lift_curve_slope_per_rad(spec.wing.aspect_ratio)
+
+
+def _tail_downwash_gradient(spec: VehicleSpec, wing_lift_slope: float) -> float:
     half_span = 0.5 * spec.wing.span_m
     tan_quarter = math.tan(math.radians(spec.wing.le_sweep_deg)) - 0.25 * (
         spec.wing.root_chord_m - spec.wing.tip_chord_m
     ) / max(half_span, 1e-9)
     quarter_sweep = math.atan(tan_quarter)
-    # Prandtl's far-wake estimate d(epsilon)/d(alpha) = 2a/(pi*AR), with a
-    # quarter-chord sweep correction and a bounded conceptual range.
-    downwash_gradient = min(
+    return min(
         max(
             2.0
             * wing_lift_slope
@@ -151,8 +158,22 @@ def horizontal_tail_aero(spec: VehicleSpec) -> dict[str, float]:
         ),
         0.75,
     )
+
+
+def horizontal_tail_aero(spec: VehicleSpec) -> dict[str, float]:
+    """Documented low-order horizontal-tail geometry and effectiveness."""
+    h = spec.htail
+    taper = h.taper
+    area = max(h.area_m2, 1e-9)
+    mac = (2.0 / 3.0) * h.root_chord_m * (1.0 + taper + taper**2) / (1.0 + taper)
+    y_mac = (h.span_m / 6.0) * (1.0 + 2.0 * taper) / (1.0 + taper)
+    x_ac = h.x_le_m + y_mac * math.tan(math.radians(h.le_sweep_deg)) + 0.25 * mac
+    wing_lift_slope = _wing_lift_slope_per_rad(spec)
+    downwash_gradient = _tail_downwash_gradient(spec, wing_lift_slope)
     return {
         "area_m2": area,
+        "alpha_area_m2": area,
+        "control_area_m2": area,
         "mac_m": mac,
         "aspect_ratio": h.span_m**2 / area,
         "x_ac_m": x_ac,
@@ -169,37 +190,72 @@ def horizontal_tail_aero(spec: VehicleSpec) -> dict[str, float]:
     }
 
 
+def vtail_longitudinal_aero(spec: VehicleSpec) -> dict[str, float]:
+    """Equivalent longitudinal model for the real symmetric canted fins."""
+    v = spec.vtail
+    cant = math.radians(v.cant_deg)
+    sin_cant = math.sin(cant)
+    physical_area = v.count * v.area_m2
+    alpha_area = physical_area * sin_cant**2
+    control_area = physical_area * sin_cant
+    taper = v.taper
+    mac = (2.0 / 3.0) * v.root_chord_m * (
+        1.0 + taper + taper**2
+    ) / (1.0 + taper)
+    y_mac = (v.span_m / 3.0) * (1.0 + 2.0 * taper) / (1.0 + taper)
+    x_ac = v.x_le_m + y_mac * math.tan(math.radians(v.le_sweep_deg)) + 0.25 * mac
+    attach_y = abs(float(fin_attachment(spec)["y_m"]))
+    projected_span = 2.0 * (attach_y + v.span_m * sin_cant)
+    aspect_ratio = projected_span**2 / max(alpha_area, 1e-9)
+    wing_lift_slope = _wing_lift_slope_per_rad(spec)
+    return {
+        "area_m2": physical_area,
+        "alpha_area_m2": alpha_area,
+        "control_area_m2": control_area,
+        "mac_m": mac,
+        "aspect_ratio": aspect_ratio,
+        "projected_span_m": projected_span,
+        "x_ac_m": x_ac,
+        "wing_lift_slope_per_rad": wing_lift_slope,
+        "tail_lift_slope_per_rad": _lift_curve_slope_per_rad(aspect_ratio),
+        "downwash_gradient": _tail_downwash_gradient(spec, wing_lift_slope),
+        "dynamic_pressure_ratio": 0.80 * spec.solver.tail_lift_effectiveness_factor,
+        "baseline_dynamic_pressure_ratio": 0.80,
+        "tail_lift_effectiveness_factor": spec.solver.tail_lift_effectiveness_factor,
+        "tail_lift_effectiveness_source": spec.solver.tail_lift_effectiveness_source,
+        "sin_cant": sin_cant,
+        "incidence_deg": v.incidence_deg,
+    }
+
+
 def aircraft_lift_curve_slope_per_deg(spec: VehicleSpec) -> float:
     """Full-aircraft lift slope on the main-wing reference area."""
-    wing_slope = (
-        spec.solver.wing_body_cl_alpha_per_deg
-        if spec.solver.wing_body_cl_alpha_per_deg is not None
-        else _lift_curve_slope_per_rad(spec.wing.aspect_ratio) * math.pi / 180.0
-    )
-    if spec.htail.span_m <= 0.05:
-        return wing_slope
-    tail = horizontal_tail_aero(spec)
-    tail_contribution = (
-        tail["dynamic_pressure_ratio"]
-        * tail["tail_lift_slope_per_rad"]
-        * (1.0 - tail["downwash_gradient"])
-        * spec.htail.area_m2
-        / spec.wing.area_m2
-        * math.pi
-        / 180.0
-    )
-    return wing_slope + tail_contribution
+    slope = _wing_lift_slope_per_rad(spec) * math.pi / 180.0
+    tails = []
+    if spec.htail.span_m > 0.05:
+        tails.append(horizontal_tail_aero(spec))
+    if vtail_longitudinal_active(spec):
+        tails.append(vtail_longitudinal_aero(spec))
+    for tail in tails:
+        slope += (
+            tail["dynamic_pressure_ratio"]
+            * tail["tail_lift_slope_per_rad"]
+            * (1.0 - tail["downwash_gradient"])
+            * tail["alpha_area_m2"]
+            / spec.wing.area_m2
+            * math.pi
+            / 180.0
+        )
+    return slope
 
 
-def tail_incidence_required_deg(
+def _incidence_required_deg(
     spec: VehicleSpec,
     x_cg_m: float,
     cl_cruise: float,
+    tail: dict[str, float],
 ) -> float:
-    """Tail incidence that closes wing+tail lift and pitching moment."""
-    if spec.htail.span_m <= 0.05:
-        return spec.htail.incidence_deg
-    tail = horizontal_tail_aero(spec)
+    """Local tail-panel incidence that closes lift and pitching moment."""
     wing_ac = (
         spec.wing.x_le_mac_m + spec.solver.wing_body_np_mac * spec.wing.mac_m
         if spec.solver.wing_body_np_mac is not None
@@ -207,21 +263,68 @@ def tail_incidence_required_deg(
         + (0.25 + spec.solver.np_shift_mac * abs(_sweep_calibration_ratio(spec)))
         * spec.wing.mac_m
     )
-    area_ratio_eff = (
-        tail["dynamic_pressure_ratio"] * spec.htail.area_m2 / spec.wing.area_m2
+    alpha_area_ratio = (
+        tail["dynamic_pressure_ratio"]
+        * tail["alpha_area_m2"]
+        / spec.wing.area_m2
+    )
+    control_area_ratio = (
+        tail["dynamic_pressure_ratio"]
+        * tail["control_area_m2"]
+        / spec.wing.area_m2
     )
     wing_arm = (x_cg_m - wing_ac) / spec.wing.mac_m
     tail_arm = (x_cg_m - tail["x_ac_m"]) / spec.wing.mac_m
     cm_ac = thin_airfoil_props(spec.wing.airfoil)["cm_ac"]
-    denominator = area_ratio_eff * (tail_arm - wing_arm)
+    denominator = tail_arm - wing_arm
     if abs(denominator) < 1e-8:
         return 99.0
     cl_tail = -(cm_ac + cl_cruise * wing_arm) / denominator
-    cl_wing = cl_cruise - area_ratio_eff * cl_tail
+    cl_wing = cl_cruise - cl_tail
     alpha_wing = cl_wing / tail["wing_lift_slope_per_rad"]
-    alpha_tail = cl_tail / tail["tail_lift_slope_per_rad"]
-    incidence_rad = alpha_tail - alpha_wing * (1.0 - tail["downwash_gradient"])
+    alpha_tail_lift = (
+        alpha_area_ratio
+        * tail["tail_lift_slope_per_rad"]
+        * alpha_wing
+        * (1.0 - tail["downwash_gradient"])
+    )
+    control_slope = control_area_ratio * tail["tail_lift_slope_per_rad"]
+    if abs(control_slope) < 1e-9:
+        return 99.0
+    incidence_rad = (cl_tail - alpha_tail_lift) / control_slope
     return math.degrees(incidence_rad) + spec.solver.tail_incidence_offset_deg
+
+
+def tail_incidence_required_deg(
+    spec: VehicleSpec,
+    x_cg_m: float,
+    cl_cruise: float,
+) -> float:
+    """Conventional horizontal-tail incidence required for trim."""
+    if spec.htail.span_m <= 0.05:
+        return spec.htail.incidence_deg
+    return _incidence_required_deg(
+        spec,
+        x_cg_m,
+        cl_cruise,
+        horizontal_tail_aero(spec),
+    )
+
+
+def vtail_incidence_required_deg(
+    spec: VehicleSpec,
+    x_cg_m: float,
+    cl_cruise: float,
+) -> float:
+    """Equivalent whole-panel V-tail incidence required for trim."""
+    if not vtail_longitudinal_active(spec):
+        return spec.vtail.incidence_deg
+    return _incidence_required_deg(
+        spec,
+        x_cg_m,
+        cl_cruise,
+        vtail_longitudinal_aero(spec),
+    )
 
 
 def elevon_pitch_derivative(
@@ -394,6 +497,7 @@ class BalanceReport:
     vv_ok: bool = False
     trim_control: str = "wing_twist"
     tail_incidence_required_deg: float | None = None
+    vtail_incidence_required_deg: float | None = None
     # Elevon trim (mission.pitch_trim_control: elevon); trailing edge up +.
     elevon_required_deg: float | None = None
     elevon_spec_deg: float | None = None
@@ -528,10 +632,14 @@ def balance_report(spec: VehicleSpec, mtow_kg: float, fuel_kg: float) -> Balance
     # close two different CG states without an explicit control-surface model.
     wash_avail = spec.wing.twist_root_deg - spec.wing.twist_tip_deg
     control = pitch_trim_control(spec)
-    tail_enabled = control == "tail_incidence"
     tail_incidence_req = (
         tail_incidence_required_deg(spec, xf, spec.mission.cruise_cl)
-        if tail_enabled
+        if control == "tail_incidence"
+        else None
+    )
+    vtail_incidence_req = (
+        vtail_incidence_required_deg(spec, xf, spec.mission.cruise_cl)
+        if control == "vtail_incidence"
         else None
     )
     elevon_req: float | None = None
@@ -575,6 +683,11 @@ def balance_report(spec: VehicleSpec, mtow_kg: float, fuel_kg: float) -> Balance
             abs(spec.htail.incidence_deg - tail_incidence_req) <= 1.5
             and abs(tail_incidence_req) <= 10.0
         )
+    elif vtail_incidence_req is not None:
+        trim_ok = (
+            abs(spec.vtail.incidence_deg - vtail_incidence_req) <= 1.5
+            and abs(vtail_incidence_req) <= 10.0
+        )
     else:
         trim_ok = abs(wash_avail - wash_req) <= 1.5 and abs(wash_req) <= 10.0
     return BalanceReport(
@@ -583,6 +696,7 @@ def balance_report(spec: VehicleSpec, mtow_kg: float, fuel_kg: float) -> Balance
         vv_ok=(vv >= VV_BAND[0] if reproduction else VV_BAND[0] <= vv <= VV_BAND[1]),
         trim_control=control,
         tail_incidence_required_deg=tail_incidence_req,
+        vtail_incidence_required_deg=vtail_incidence_req,
         elevon_required_deg=elevon_req,
         elevon_spec_deg=elevon_spec,
         elevon_travel_deg=elevon_travel,

@@ -249,6 +249,35 @@ def test_measured_fin_root_attachment_matches_tail_topology():
         )
 
 
+def test_vtail_incidence_trim_requires_high_cant_twins_without_htail():
+    import pytest
+    from pydantic import ValidationError
+
+    spec = VehicleSpec.model_validate(
+        {
+            "vtail": {"count": 2, "cant_deg": 68.0, "incidence_deg": 2.0},
+            "mission": {"pitch_trim_control": "vtail_incidence"},
+        }
+    )
+    assert spec.vtail.incidence_deg == 2.0
+
+    with pytest.raises(ValidationError, match="cant_deg > 45"):
+        VehicleSpec.model_validate(
+            {
+                "vtail": {"count": 2, "cant_deg": 30.0},
+                "mission": {"pitch_trim_control": "vtail_incidence"},
+            }
+        )
+    with pytest.raises(ValidationError, match="no horizontal tail"):
+        VehicleSpec.model_validate(
+            {
+                "vtail": {"count": 2, "cant_deg": 68.0},
+                "htail": {"span_m": 0.8},
+                "mission": {"pitch_trim_control": "vtail_incidence"},
+            }
+        )
+
+
 def test_physical_bounds_reject_nonsense():
     import pytest
     from pydantic import ValidationError

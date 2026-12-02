@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from conftest import BASELINE_DESIGN
@@ -13,6 +15,7 @@ from openair.mission.balance import (
     stall_speed_mps,
     tail_incidence_required_deg,
     thin_airfoil_props,
+    vtail_longitudinal_aero,
     washout_required_deg,
 )
 from openair.mission.mass import (
@@ -77,6 +80,7 @@ def test_planform_calibrations_scale_and_reverse_with_sweep():
         le_sweep_deg=32.0,
     )
     spec.wing.le_sweep_deg = 32.0
+    spec.vtail.cant_deg = 0.0
     target_shift = (neutral_point_x(spec) - spec.wing.x_ac_m) / spec.wing.mac_m
     target_washout = washout_required_deg(spec, 0.05, 0.35)
 
@@ -158,6 +162,31 @@ def test_swept_wing_tail_effectiveness_uses_geometry_derived_downwash():
     assert aircraft_lift_curve_slope_per_deg(
         calibrated
     ) < aircraft_lift_curve_slope_per_deg(spec)
+
+
+def test_high_cant_twin_vtail_moves_np_and_becomes_trim_control():
+    spec = _spec()
+    spec.htail.span_m = 0.0
+    spec.vtail.cant_deg = 0.0
+    wing_only_np = neutral_point_x(spec)
+    physical_area = 2.0 * spec.vtail.area_m2
+    wetted = tail_wetted_area(spec)
+
+    spec.vtail.cant_deg = 68.0
+    aero = vtail_longitudinal_aero(spec)
+    report = balance_report(spec, 100.0, spec.mass.fuel_mass_kg)
+
+    assert aero["alpha_area_m2"] == pytest.approx(
+        physical_area * math.sin(math.radians(68.0)) ** 2
+    )
+    assert aero["control_area_m2"] == pytest.approx(
+        physical_area * math.sin(math.radians(68.0))
+    )
+    assert neutral_point_x(spec) > wing_only_np
+    assert report.trim_control == "vtail_incidence"
+    assert report.vtail_incidence_required_deg is not None
+    assert abs(report.vtail_incidence_required_deg) < 10.0
+    assert tail_wetted_area(spec) == pytest.approx(wetted)
 
 
 def test_section_clmax_is_converted_to_swept_finite_wing_basis():

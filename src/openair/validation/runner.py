@@ -9,6 +9,7 @@ from typing import Any
 
 from openair.aero.oas_backend import run_vlm
 from openair.aero.vspaero_backend import run_vspaero
+from openair.controls import vtail_longitudinal_active
 from openair.design_intent import fin_trailing_edge_overhang_m
 from openair.provenance import model_source_sha256, sha256_file
 from openair.schemas import VehicleSpec
@@ -556,6 +557,7 @@ def run_validation_stage(
     rect.wing.twist_root_deg = 0.0
     rect.wing.twist_tip_deg = 0.0
     rect.htail.span_m = 0.0
+    rect.vtail.cant_deg = 0.0
     rect.structures.n_spanwise = 11
     rect.solver.oas_with_viscous = False
     rect.solver.oas_with_wave = False
@@ -744,6 +746,7 @@ def run_validation_stage(
             note = (
                 "closed-form calibrated wing"
                 + ("+tail" if spec.htail.span_m > 0.05 else "")
+                + ("+V-tail" if vtail_longitudinal_active(spec) else "")
                 + " NP vs OAS dCM/dCL"
             )
         if spec.solver.stability_method == "hybrid_component":

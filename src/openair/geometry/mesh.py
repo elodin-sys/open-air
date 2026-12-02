@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from openair.geometry.fin_attachment import fin_attachment
 from openair.schemas import VehicleSpec
 
 
@@ -249,6 +250,53 @@ def generate_oas_htail_rect_mesh(spec: VehicleSpec) -> np.ndarray:
             "offset": np.array([spec.htail.x_le_m, 0.0, spec.htail.z_m]),
         }
     )
+
+
+def generate_oas_vtail_mesh(spec: VehicleSpec, side: int) -> np.ndarray:
+    """Bake one canted V-tail panel into aircraft axes with an upward normal."""
+    if side not in {-1, 1}:
+        raise ValueError("V-tail side must be -1 (left) or +1 (right)")
+    if spec.vtail.count != 2:
+        raise ValueError("longitudinal V-tail mesh requires a symmetric twin pair")
+    attach = fin_attachment(spec)
+    root_y = side * abs(float(attach["y_m"]))
+    root_z = float(attach["z_m"])
+    cant = math.radians(spec.vtail.cant_deg)
+    span_direction = np.array(
+        [0.0, side * math.sin(cant), math.cos(cant)],
+        dtype=float,
+    )
+    normal_up = np.array(
+        [0.0, -side * math.cos(cant), math.sin(cant)],
+        dtype=float,
+    )
+    incidence = math.radians(spec.vtail.incidence_deg)
+    chord_direction = (
+        math.cos(incidence) * np.array([1.0, 0.0, 0.0])
+        - math.sin(incidence) * normal_up
+    )
+    nx = max(2, spec.structures.n_chordwise)
+    ny = max(5, spec.structures.n_spanwise - 2)
+    chord_fraction = np.linspace(0.0, 1.0, nx)
+    eta = np.linspace(0.0, 1.0, ny)
+    if side < 0:
+        eta = eta[::-1]
+    mesh = np.zeros((nx, ny, 3), dtype=float)
+    for j, eta_value in enumerate(eta):
+        span_distance = eta_value * spec.vtail.span_m
+        leading_edge = (
+            np.array([spec.vtail.x_le_m, root_y, root_z])
+            + span_distance * span_direction
+        )
+        leading_edge[0] += span_distance * math.tan(
+            math.radians(spec.vtail.le_sweep_deg)
+        )
+        chord = spec.vtail.root_chord_m * (
+            1.0 - eta_value * (1.0 - spec.vtail.taper)
+        )
+        for i, fraction in enumerate(chord_fraction):
+            mesh[i, j] = leading_edge + fraction * chord * chord_direction
+    return mesh
 
 
 def trapezoid_planform_points(spec: VehicleSpec) -> dict[str, list[list[float]]]:

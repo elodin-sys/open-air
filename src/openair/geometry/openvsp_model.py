@@ -518,6 +518,8 @@ def _construct_model(
         )
         _set(vsp, vid, "Sweep", "XSec_1", spec.vtail.le_sweep_deg)
         _set(vsp, vid, "Sweep_Location", "XSec_1", 0.0)
+        _set(vsp, vid, "Twist", "XSec_0", spec.vtail.incidence_deg)
+        _set(vsp, vid, "Twist", "XSec_1", spec.vtail.incidence_deg)
         _set(vsp, vid, "ThickChord", "XSecCurve_0", spec.vtail.t_over_c)
         _set(vsp, vid, "ThickChord", "XSecCurve_1", spec.vtail.t_over_c)
         vsp.Update()
@@ -1349,6 +1351,12 @@ def _construction_readback(
                 "sweep_location": float(
                     vsp.GetParmVal(vid, "Sweep_Location", "XSec_1")
                 ),
+                "incidence_root_deg": float(
+                    vsp.GetParmVal(vid, "Twist", "XSec_0")
+                ),
+                "incidence_tip_deg": float(
+                    vsp.GetParmVal(vid, "Twist", "XSec_1")
+                ),
                 "t_over_c_root": float(
                     vsp.GetParmVal(vid, "ThickChord", "XSecCurve_0")
                 ),
@@ -1371,6 +1379,14 @@ def _construction_readback(
                 <= 0.02
                 and abs(values["sweep_deg"] - spec.vtail.le_sweep_deg) <= 0.1
                 and abs(values["sweep_location"]) <= 1e-6
+                and abs(
+                    values["incidence_root_deg"] - spec.vtail.incidence_deg
+                )
+                <= 0.1
+                and abs(
+                    values["incidence_tip_deg"] - spec.vtail.incidence_deg
+                )
+                <= 0.1
                 and abs(values["t_over_c_root"] - spec.vtail.t_over_c) <= 1e-4
                 and abs(values["t_over_c_tip"] - spec.vtail.t_over_c) <= 1e-4
                 and abs(values["x_le_m"] - spec.vtail.x_le_m) <= 1e-4

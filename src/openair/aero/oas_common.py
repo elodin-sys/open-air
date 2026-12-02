@@ -16,6 +16,7 @@ from openair.geometry.mesh import (
     elevon_chord_fractions,
     generate_oas_htail_rect_mesh,
     generate_oas_rect_mesh,
+    generate_oas_vtail_mesh,
     naca4_coords,
 )
 from openair.schemas import VehicleSpec
@@ -223,6 +224,25 @@ def htail_surface_dict(spec: VehicleSpec) -> dict:
         "t_over_c_cp": np.full(3, spec.htail.t_over_c),
         "CL0": 0.0,
         # Parasite tail drag already lives in the wing's extra-CD0 buildup.
+        "CD0": 0.0,
+        "k_lam": 0.05,
+        "c_max_t": 0.30,
+        "with_viscous": False,
+        "with_wave": False,
+    }
+
+
+def vtail_surface_dict(spec: VehicleSpec, side: int) -> dict:
+    """Aerodynamic-only real canted V-tail panel with baked geometry."""
+    name = "vtailr" if side > 0 else "vtaill"
+    return {
+        "name": name,
+        "symmetry": False,
+        "S_ref_type": "projected",
+        "mesh": generate_oas_vtail_mesh(spec, side),
+        "t_over_c_cp": np.full(3, spec.vtail.t_over_c),
+        "CL0": 0.0,
+        # Physical tail parasite drag is already in the wing's extra-CD0.
         "CD0": 0.0,
         "k_lam": 0.05,
         "c_max_t": 0.30,

@@ -56,7 +56,11 @@ runs thin-surface sweeps on the exported `.vsp3` at the cruise Mach and
 and flight `ReCref`; reads `VSPAERO_Polar` and falls back to parsing the
 `.polar`.
 [`src/openair/validation/runner.py`](../../src/openair/validation/runner.py)
-compares ΔCL/Δα to OAS on the same wing plus optional horizontal-tail set.
+compares ΔCL/Δα to OAS on the same exposed lifting set: wing, any
+longitudinally active canted twin V-tail, and an optional horizontal tail.
+Buried `vtail*_root` extensions are always excluded. A solver fault or
+degenerate-loop diagnostic is a failed cross-check, never permission to drop
+the V-tail from only one solver.
 
 Control derivatives: the geometry stage serializes every declared
 `flight_dynamics.control_surfaces` entry as an `SS_CONTROL` subsurface and its

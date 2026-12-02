@@ -388,6 +388,10 @@ class ConceptWorkspace:
                 f"Concept not found: {target}. Use 'new {name}' first."
             )
         spec = VehicleSpec.model_validate(load_yaml(design_yaml))
+        if spec.aero_table is not None:
+            from openair.aero.external_table import load_external_aero_table
+
+            load_external_aero_table(spec, target)
         brief_path = target / "brief.md"
         brief = (
             brief_path.read_text(encoding="utf-8")
@@ -530,6 +534,10 @@ class ConceptWorkspace:
                 (stage / "brief.md").write_text(brief_md, encoding="utf-8")
                 for name, raw in sketches.items():
                     (stage / name).write_bytes(raw)
+                if spec.aero_table is not None:
+                    from openair.aero.external_table import load_external_aero_table
+
+                    load_external_aero_table(spec, stage)
 
                 if target.exists():
                     backup = self.designs_dir / (

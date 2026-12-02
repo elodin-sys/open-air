@@ -113,8 +113,9 @@ pipeline:
    Fairings and `fin_*_root` are loft-only/non-lifting. The fairing remains
    in body-union fidelity; verify only buried-root components are marked
    excluded from component fidelity.
-6. Require the concept inputs (`brief.md`, `design.yaml`, sketches, and
-   `reference/`) to be committed before the full run. If they are
+6. Require the concept inputs (`brief.md`, `design.yaml`, sketches,
+   `reference/`, and any schema-validated `aero_table/`) to be committed
+   before the full run. If they are
    uncommitted, stop and ask the user to commit them or explicitly authorize a
    commit.
 

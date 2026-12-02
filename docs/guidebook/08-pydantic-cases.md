@@ -37,13 +37,18 @@ model. Physical derived quantities (`area_m2`, `mac_m`, `x_ac_m`, …) are
   `cm_washout_per_deg`, `tail_incidence_offset_deg`) belong in `SolverSpec`,
   serialized with the analyzed concept, and recorded in its calibration
   history; source priors remain version-controlled in `design.yaml`.
+- `aero_table` is only a typed pointer into a hash-validated
+  `designs/<concept>/aero_table/` bundle. Optimized YAML repeats the pointer;
+  rows are never duplicated into generated specs or resolved relative to a
+  results directory.
 
 Generated specs never live in `designs/`. Sizing writes its overlay to
 `results/<concept>/baseline/`; MDO publishes the child spec to
 `results/<concept>/optimized/design.yaml`. Promoting that child into a new
 source concept is an explicit copy into a new `designs/<new-concept>/`.
 Use `python -m openair promote <concept> <new-concept>`: it validates and
-renames the optimized spec, copies canonical sketch PNGs, writes promotion
+renames the optimized spec, copies canonical sketch PNGs plus validated
+`reference/` and `aero_table/` evidence, writes promotion
 provenance plus the prior brief, refuses to overwrite an existing source, and
 does not copy generated results.
 

@@ -64,6 +64,8 @@ def _write_json(path: Path, payload: dict) -> None:
 def test_presentation_topology_label_reports_conventional_tail():
     spec = load_spec(BASELINE_DESIGN).model_copy(deep=True)
     assert _topology_label(spec) == "tailless UAV"
+    spec.vtail.cant_deg = 68.0
+    assert _topology_label(spec) == "UAV with longitudinally active twin V-tail"
     spec.htail.span_m = 0.8
     assert _topology_label(spec) == "UAV with conventional horizontal tail"
 

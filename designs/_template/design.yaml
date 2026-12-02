@@ -5,6 +5,8 @@ notes: >
   Replace this text with the configuration intent, source references, and the
   assumptions that must remain visible during optimization.
 
+aero_table: null
+
 # Coherent starter envelope for the geometry below. Replace these values with
 # measurements from the concept's rectified sketch; MDO bounds and the shape
 # gate use this block directly.
@@ -152,6 +154,7 @@ vtail:
   taper: 0.55
   le_sweep_deg: 35.0
   cant_deg: 15.0
+  incidence_deg: 0.0
   t_over_c: 0.10
   x_le_m: 1.94
   y_root_m: 0.14

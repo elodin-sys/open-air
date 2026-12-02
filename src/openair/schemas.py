@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from pathlib import PurePosixPath
 from typing import Any, Literal, Self
 
 from pydantic import (
@@ -139,6 +140,33 @@ class EngineSpec(PhysicalModel):
                 raise ValueError("liquid-fuel propulsion requires positive fuel flow")
         elif self.fuel_flow_max_kg_s != 0.0:
             raise ValueError("electric propulsion requires fuel_flow_max_kg_s = 0")
+        return self
+
+
+class AeroTableSourceSpec(PhysicalModel):
+    """Hash-locked design-calibration evidence stored beside a concept."""
+
+    model_config = ConfigDict(validate_assignment=True, extra="forbid")
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9_.-]*$")
+    role: Literal["design_calibration"] = "design_calibration"
+    manifest: str = "aero_table/manifest.yaml"
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def safe_manifest_path(self) -> Self:
+        path = PurePosixPath(self.manifest)
+        if (
+            path.is_absolute()
+            or ".." in path.parts
+            or len(path.parts) != 2
+            or path.parts[0] != "aero_table"
+            or path.suffix not in {".yaml", ".yml"}
+        ):
+            raise ValueError(
+                "aero_table.manifest must be aero_table/<name>.yaml inside the "
+                "source concept"
+            )
         return self
 
 
@@ -581,6 +609,7 @@ class VerticalTailSpec(PhysicalModel):
     taper: float = Field(0.55, gt=0.03, le=1.0)
     le_sweep_deg: float = Field(35.0, ge=-45.0, le=75.0)
     cant_deg: float = Field(15.0, ge=0.0, le=75.0)  # outward
+    incidence_deg: float = Field(0.0, ge=-15.0, le=15.0)
     t_over_c: float = Field(0.10, gt=0.04, lt=0.30)
     x_le_m: float = Field(1.95, ge=0.0)
     y_root_m: float = 0.14
@@ -648,14 +677,17 @@ class MissionSpec(PhysicalModel):
     # documented finite-wing/sweep conversion in mission.balance.
     cl_max_basis: Literal["aircraft", "section"] = "aircraft"
     stall_speed_max_mps: float = Field(30.0, gt=5.0)
-    # Which control closes cruise pitch trim. ``auto`` keeps the historical
-    # rule (tail incidence when a horizontal tail exists, otherwise wing
-    # twist). ``elevon`` is an explicit opt-in for tailless aircraft whose
-    # twist is a frozen measurement: trim is closed by deflecting the wing
-    # control surface whose mixing carries the collective pitch group.
-    pitch_trim_control: Literal["auto", "wing_twist", "tail_incidence", "elevon"] = (
-        "auto"
-    )
+    # Which control closes cruise pitch trim. ``auto`` selects a conventional
+    # tail first, then a twin V-tail whose cant is predominantly horizontal,
+    # otherwise wing twist. V-tail incidence is an equivalent whole-panel
+    # surrogate until physical ruddervator hinge geometry is supplied.
+    pitch_trim_control: Literal[
+        "auto",
+        "wing_twist",
+        "tail_incidence",
+        "vtail_incidence",
+        "elevon",
+    ] = "auto"
 
 
 class MaterialSpec(PhysicalModel):
@@ -1032,7 +1064,8 @@ class SolverSpec(PhysicalModel):
     wing_body_np_mac: float | None = Field(None, ge=-2.0, le=3.0)
     wing_body_cl_alpha_per_deg: float | None = Field(None, gt=0.0, le=0.5)
     cm_washout_per_deg: float = 0.00362  # corrected-mesh dCm per degree of washout
-    tail_incidence_offset_deg: float = 0.0  # OAS minus low-order htail trim incidence
+    # OAS minus low-order incidence for the active conventional or V-tail.
+    tail_incidence_offset_deg: float = 0.0
     # Optional source-backed correction to the default conventional-tail lift
     # effectiveness. Keep this at 1.0 for uncalibrated concepts.
     tail_lift_effectiveness_factor: float = Field(1.0, ge=0.3, le=1.2)
@@ -1066,6 +1099,7 @@ class VehicleSpec(PhysicalModel):
     name: str = "openair-target"
     notes: str = ""
     sketch: SketchEnvelopeSpec | None = None
+    aero_table: AeroTableSourceSpec | None = None
     engine: EngineSpec = Field(default_factory=EngineSpec)
     wing: WingSpec = Field(default_factory=WingSpec)
     fuselage: FuselageSpec = Field(default_factory=FuselageSpec)
@@ -1148,6 +1182,16 @@ class VehicleSpec(PhysicalModel):
             raise ValueError(
                 "pitch_trim_control tail_incidence requires a horizontal tail"
             )
+        if trim_mode == "vtail_incidence":
+            if self.htail.span_m > 0.05:
+                raise ValueError(
+                    "pitch_trim_control vtail_incidence requires no horizontal tail"
+                )
+            if self.vtail.count != 2 or self.vtail.cant_deg <= 45.0:
+                raise ValueError(
+                    "pitch_trim_control vtail_incidence requires a twin V-tail "
+                    "with cant_deg > 45"
+                )
         if trim_mode == "elevon":
             if self.htail.span_m > 0.05:
                 raise ValueError(

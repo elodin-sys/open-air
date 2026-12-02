@@ -260,6 +260,36 @@ def test_builds_low_fidelity_package_and_round_trips(tmp_path: Path):
     ElodinModelPackage.model_validate_json(model_path.read_text(encoding="utf-8"))
 
 
+def test_source_aero_table_is_disclosed_but_does_not_replace_solver_polar(
+    tmp_path: Path,
+):
+    spec, outdir = _fixture_phase(tmp_path)
+    spec.aero_table = {
+        "id": "supplier-table",
+        "role": "design_calibration",
+        "manifest": "aero_table/manifest.yaml",
+        "source_sha256": "1" * 64,
+    }
+
+    result = build_elodin_package(spec, outdir)
+    model = load_elodin_package(result["model"])
+    tables = dict(
+        np.load(
+            Path(result["package_dir"]) / model.aero.polar_asset,
+            allow_pickle=False,
+        )
+    )
+    aero = json.loads((outdir / "aero.json").read_text(encoding="utf-8"))
+
+    assert any(
+        "non-gating design-calibration evidence" in allowance
+        for allowance in model.aero.allowances
+    )
+    assert tables["CL"].tolist() == pytest.approx(
+        [row["CL"] for row in aero["polar"]]
+    )
+
+
 def test_full_derivative_tier_is_exported_to_json_and_npz(tmp_path: Path):
     spec, outdir = _fixture_phase(tmp_path, flightdyn=True)
 

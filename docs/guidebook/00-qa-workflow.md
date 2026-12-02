@@ -57,7 +57,8 @@ that reason, never converted into passes.
    not just the geometric model). First attempt shipped SM = 0.63 (F1).
 5. **Pitch trim**: `aero.json .trim.converged` with the selected control
    within ~1° of spec and `|cm_residual| < 0.005`: wing washout for a
-   tailless branch, horizontal-tail incidence for the fallback branch, or —
+   tailless branch, horizontal-tail incidence for the fallback branch,
+   equivalent whole-panel incidence for a high-cant twin V-tail, or —
    when `mission.pitch_trim_control: elevon` is declared — the wing control
    surface deflection (trailing edge up positive) with the measured twist
    frozen. The elevon branch additionally requires `elevon_within_travel`
@@ -94,7 +95,8 @@ that reason, never converted into passes.
    successful driver, `oas_verify.ok == true`, and—for inspiration mode—a
    converged `calibration_history` (NP disagreement ≤ 0.05 MAC and dash change
    < 0.5%). Review all discrete `branches`; htail is permitted only after all
-   tailless airfoil branches fail. `reproduction` is not an optimization: its
+   wing-twist tailless airfoil branches fail and never as a second tail on a
+   source V-tail. `reproduction` is not an optimization: its
    coordinates remain frozen and only deterministic trim closure plus
    independent OAS verification may pass this gate. A crashed verify block hid
    behind `ok: true` in the first attempt (F8).
@@ -104,7 +106,7 @@ that reason, never converted into passes.
     `mdo.json .sketch_departures`. Confirm `fidelity_sweep` contains weights
     2.0/1.0/0.25 and marks weight 1.0 as delivered. `reproduction` must preserve
     every source field exactly apart from its declared trim control
-    (`htail.incidence_deg`, or `trim_deflection_deg` of the pitch control
+   (`htail.incidence_deg`, `vtail.incidence_deg`, or `trim_deflection_deg` of the pitch control
     surface for elevon trim) and same-run hybrid component-stability
     constants; `mdo.json .reference_closure.allowed_control` names which.
 11. **Cross-checks**: validation.json core checks all pass; VSPAERO/OAS lift-

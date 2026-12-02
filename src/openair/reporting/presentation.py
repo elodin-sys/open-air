@@ -18,6 +18,7 @@ import numpy as np
 import yaml
 from markdown_it import MarkdownIt
 
+from openair.controls import pitch_trim_control, vtail_longitudinal_active
 from openair.io import dump_json, load_yaml
 from openair.paths import optimized_design_for, resolve_design, results_dir_for
 from openair.reporting.gates import build_gate_feedback
@@ -43,11 +44,11 @@ def _spec(path: Path) -> VehicleSpec:
 
 
 def _topology_label(spec: VehicleSpec) -> str:
-    return (
-        "UAV with conventional horizontal tail"
-        if spec.htail.span_m > 0.05
-        else "tailless UAV"
-    )
+    if spec.htail.span_m > 0.05:
+        return "UAV with conventional horizontal tail"
+    if pitch_trim_control(spec) == "vtail_incidence":
+        return "UAV with longitudinally active twin V-tail"
+    return "tailless UAV"
 
 
 def _fmt(value: Any, digits: int = 3) -> str:
@@ -188,6 +189,8 @@ def _trim_setting(aero: dict[str, Any]) -> tuple[str, float | None]:
     control = str(trim.get("control") or "none")
     if control == "tail_incidence":
         value = trim.get("tail_incidence_trim_deg")
+    elif control == "vtail_incidence":
+        value = trim.get("vtail_incidence_trim_deg")
     elif control == "elevon":
         value = trim.get("elevon_trim_deg")
     else:
@@ -1304,7 +1307,12 @@ def build_presentation(design_path: str | Path) -> dict[str, Any]:
             "Single fin" if optimized_spec.vtail.count == 1 else "Twin fins",
             f"{optimized_spec.vtail.span_m:.2f} m span"
             + (" · " if optimized_spec.vtail.count == 1 else " each · ")
-            + f"{optimized_spec.vtail.cant_deg:.1f}° cant",
+            + f"{optimized_spec.vtail.cant_deg:.1f}° cant"
+            + (
+                f" · incidence {optimized_spec.vtail.incidence_deg:+.1f}°"
+                if vtail_longitudinal_active(optimized_spec)
+                else ""
+            ),
         ],
         [
             "Propulsion",
@@ -1342,7 +1350,14 @@ def build_presentation(design_path: str | Path) -> dict[str, Any]:
             "remain documented assumptions."
         ),
         f"Stall speed uses CLmax = {optimized_spec.mission.cl_max:.2f}; nonlinear separation and high-lift devices are not modeled.",
-        "OAS and VSPAERO are lifting-surface methods. The fins affect mass, drag, and Vv but do not enter the wing-only OAS stability solve.",
+        (
+            "OAS and VSPAERO are lifting-surface methods. The real canted V-tail "
+            "enters longitudinal trim/stability; physical fin drag, mass, and Vv "
+            "remain separate model terms."
+            if vtail_longitudinal_active(optimized_spec)
+            else "OAS and VSPAERO are lifting-surface methods. The fins affect "
+            "mass, drag, and Vv but do not enter longitudinal stability."
+        ),
         "SU2 is a coarse 2-D Euler section calculation. A successful process return is not aerodynamic convergence.",
         "TACS and OAS use different structural idealizations; their discrepancy is calibration information, not interchangeable proof.",
         "No propulsion installation loss, inlet distortion, controls, flutter, thermal, landing, manufacturing, or certification analysis is claimed.",

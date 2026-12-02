@@ -30,7 +30,8 @@ guidebook — read it, do not improvise:
 - A prototype is flight-worthy only if ALL of: geometry read-back matches,
   packing ok, static margin in band at full AND reserve fuel, pitch trim
   converged (tailless: washout within ~1° of spec; htail fallback: incidence
-  within ~1° of spec; `pitch_trim_control: elevon`: deflection within ~1° of
+  within ~1° of spec; high-cant twin V-tail: equivalent incidence within ~1°
+  of spec; `pitch_trim_control: elevon`: deflection within ~1° of
   the serialized `trim_deflection_deg`, at least 0.5° inside the declared
   travel, twist frozen; either way |CM residual| < 0.005),
   stall speed under the limit, structures failure <= 0 at +4g, endurance

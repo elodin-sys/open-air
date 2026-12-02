@@ -323,6 +323,25 @@ def test_pitch_trim_gate_accepts_verified_tail_incidence_control():
     assert "tail incidence" in trim_gate["evidence"]
 
 
+def test_pitch_trim_gate_accepts_verified_vtail_incidence_control():
+    spec, data, metrics = _passing_context()
+    spec.htail.span_m = 0.0
+    spec.vtail.cant_deg = 68.0
+    spec.vtail.incidence_deg = -2.0
+    data["aero"]["trim"] = {
+        "converged": True,
+        "control": "vtail_incidence",
+        "vtail_incidence_trim_deg": -2.05,
+        "cm_residual": 0.0005,
+    }
+
+    gates = evaluate_gates(spec, data, metrics)
+    trim_gate = next(gate for gate in gates if gate["id"] == "pitch_trim")
+
+    assert trim_gate["ok"]
+    assert "V-tail equivalent incidence" in trim_gate["evidence"]
+
+
 def test_wing_mass_failure_requests_one_tier_b_retry():
     spec, data, metrics = _passing_context()
     data["validation"]["checks"].append(

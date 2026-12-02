@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from openair.atmosphere import isa
-from openair.controls import trim_control_values
+from openair.controls import trim_control_values, vtail_longitudinal_active
 from openair.design_intent import (
     DEFAULT_SKETCH_SHAPE,
     shape_fidelity_report,
@@ -224,7 +224,11 @@ def run_report_stage(
         if trim_values["control"] == "wing_twist"
         else trim_values["label"]
     )
-    movable_control = trim_values["control"] in {"tail_incidence", "elevon"}
+    movable_control = trim_values["control"] in {
+        "tail_incidence",
+        "vtail_incidence",
+        "elevon",
+    }
     inspiration = bool(
         spec.sketch is not None and spec.sketch.treatment == "inspiration"
     )
@@ -332,17 +336,24 @@ def run_report_stage(
         else f"{sweep_word} trapezoidal wing"
     )
     source_tail_required = requirements.htail.span_m > 0.05
+    vtail_longitudinal = vtail_longitudinal_active(spec)
+    vtail_pitch = trim_values["control"] == "vtail_incidence"
     topology_text = (
         "with the required conventional horizontal tail"
         if tail_enabled and source_tail_required
         else "with the bounded horizontal-tail trim fallback"
         if tail_enabled
+        else "with a longitudinally active twin V-tail"
+        if vtail_pitch
         else "tailless"
     )
     wing_trim_note = (
         "fixed while tail incidence closes pitch trim"
         if tail_enabled
         else (
+            "fixed while equivalent V-tail incidence closes pitch trim"
+            if trim_values["control"] == "vtail_incidence"
+            else
             "frozen (measured) while the elevon closes pitch trim within its travel"
             if trim_values["control"] == "elevon"
             else "sized by the tailless trim solve"
@@ -354,7 +365,12 @@ def run_report_stage(
         f"{spec.htail.incidence_deg:+.1f}° "
         f"({'required topology' if source_tail_required else 'autonomous trim fallback'})"
         if tail_enabled
-        else "no horizontal tail (per sketches)"
+        else (
+            f"no conventional horizontal tail; V-tail incidence "
+            f"{spec.vtail.incidence_deg:+.1f}° closes pitch trim"
+            if vtail_pitch
+            else "no horizontal tail (per sketches)"
+        )
     )
     fin_topology = (
         "single centerline fin" if spec.vtail.count == 1 else "twin canted fins"
@@ -590,8 +606,11 @@ def run_report_stage(
         "",
         "## Aero cross-checks",
         "",
-        f"- Scope note: OAS trim/SM model the wing{' plus horizontal tail' if tail_enabled else ''}; structures remains the wingbox. The fins enter",
-        "  as drag area, mass, and the Vv gate. The exported 3D geometry is",
+        f"- Scope note: OAS trim/SM model the wing"
+        f"{' plus horizontal tail' if tail_enabled else ''}"
+        f"{' plus the real canted V-tail' if vtail_longitudinal else ''}; "
+        "structures remains the wingbox. The fins retain their physical drag, mass,",
+        "  and Vv roles. The exported 3D geometry is",
         "  therefore verified separately by the mesh-truth checks above (QA audit F14/F15).",
         f"- VSPAERO vs OAS lift-curve slope: {'ok' if vsp_ok else 'weak / failed'} (CLα only; absolute CL carries different camber fidelity and VSPAERO CD is not comparable)",
         *(

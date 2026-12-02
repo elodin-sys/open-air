@@ -18,20 +18,35 @@ from typing import Any, Literal
 
 from openair.schemas import ControlSurfaceSpec, VehicleSpec
 
-PitchTrimControl = Literal["wing_twist", "tail_incidence", "elevon"]
+PitchTrimControl = Literal[
+    "wing_twist",
+    "tail_incidence",
+    "vtail_incidence",
+    "elevon",
+]
 
 TRIM_CONTROL_LABELS = {
     "wing_twist": "washout",
     "tail_incidence": "tail incidence",
+    "vtail_incidence": "V-tail equivalent incidence",
     "elevon": "elevon deflection (TE up +)",
 }
+
+
+def vtail_longitudinal_active(spec: VehicleSpec) -> bool:
+    """Whether symmetric canted fins contribute to longitudinal aerodynamics."""
+    return spec.vtail.count == 2 and spec.vtail.cant_deg > 45.0
 
 
 def pitch_trim_control(spec: VehicleSpec) -> PitchTrimControl:
     """Resolve ``mission.pitch_trim_control`` (``auto`` keeps the legacy rule)."""
     mode = spec.mission.pitch_trim_control
     if mode == "auto":
-        return "tail_incidence" if spec.htail.span_m > 0.05 else "wing_twist"
+        if spec.htail.span_m > 0.05:
+            return "tail_incidence"
+        if spec.vtail.count == 2 and spec.vtail.cant_deg > 45.0:
+            return "vtail_incidence"
+        return "wing_twist"
     return mode
 
 
@@ -97,6 +112,9 @@ def trim_control_values(spec: VehicleSpec, trim: Mapping[str, Any]) -> dict[str,
     if control == "tail_incidence":
         solved = trim.get("tail_incidence_trim_deg")
         specified: float | None = float(spec.htail.incidence_deg)
+    elif control == "vtail_incidence":
+        solved = trim.get("vtail_incidence_trim_deg")
+        specified = float(spec.vtail.incidence_deg)
     elif control == "elevon":
         solved = trim.get("elevon_trim_deg")
         specified = elevon_trim_deflection_deg(spec)

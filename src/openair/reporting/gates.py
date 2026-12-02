@@ -44,8 +44,8 @@ GATE_GUIDANCE: dict[str, dict[str, str]] = {
     },
     "pitch_trim": {
         "tier": "A",
-        "meaning": "The aircraft closes lift and pitching moment at its selected wing twist or tail incidence.",
-        "knob": "Adjust twist/tail incidence, airfoil moment, CG/wing station, or OAS-backed calibration.",
+        "meaning": "The aircraft closes lift and pitching moment at its selected wing twist, conventional-tail incidence, V-tail incidence, or elevon.",
+        "knob": "Adjust the declared trim control, airfoil moment, CG/wing station, or OAS-backed calibration.",
     },
     "stall": {
         "tier": "A",
@@ -108,6 +108,7 @@ def _fmt(value: Any, digits: int = 3) -> str:
 # lives inside ``flight_dynamics.control_surfaces[]``).
 _REPRODUCTION_ALLOWED_CHANGES = {
     ("htail", "incidence_deg"),
+    ("vtail", "incidence_deg"),
     ("flight_dynamics", "control_surfaces", "*", "trim_deflection_deg"),
     ("solver", "np_shift_mac"),
     ("solver", "wing_body_np_mac"),

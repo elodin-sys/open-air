@@ -224,6 +224,10 @@ contain:
   geometry stage scores every exported artifact against it
   (`geometry.json .reference_fidelity`, `reference_overlay.png`). The
   reference is measured design input, never `truth/` evidence.
+- Optionally `aero_table/` — a schema- and hash-validated
+  `design_calibration` bundle derived from a cited external workbook. It may
+  generate non-gating residual comparisons, but it never replaces solver
+  output, supplies acceptance uncertainty, or becomes validation truth.
 
 ### 2. Orchestration (`src/openair/cli.py`)
 

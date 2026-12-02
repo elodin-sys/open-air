@@ -5,6 +5,7 @@ from conftest import BASELINE_DESIGN, FORWARD_SWEPT_DESIGN
 from openair.aero.oas_backend import run_vlm
 from openair.aero.oas_common import wing_surface_dict
 from openair.cli import load_spec
+from openair.geometry.mesh import generate_oas_vtail_mesh
 from openair.validation.analytical import elliptical_induced_drag
 
 
@@ -176,6 +177,56 @@ def test_trim_pitch_with_horizontal_tail_uses_incidence():
     )
     native_total_cl = dimensional_cl_sum / result["solver_S_ref_total"]
     assert result["CL"] != pytest.approx(native_total_cl, rel=1e-3)
+
+
+def test_vtail_mesh_normals_and_incidence_are_longitudinally_consistent():
+    spec = load_spec(BASELINE_DESIGN).model_copy(deep=True)
+    spec.htail.span_m = 0.0
+    spec.vtail.cant_deg = 68.0
+    spec.vtail.incidence_deg = 0.0
+
+    for side in (-1, 1):
+        mesh = generate_oas_vtail_mesh(spec, side)
+        chord = mesh[1, 0] - mesh[0, 0]
+        span = mesh[0, 1] - mesh[0, 0]
+        assert np.cross(chord, span)[2] > 0.0
+
+    negative = spec.model_copy(deep=True)
+    negative.vtail.incidence_deg = -2.0
+    positive = spec.model_copy(deep=True)
+    positive.vtail.incidence_deg = 2.0
+    low = run_vlm(negative, 0.0, 50.0, 4.0, x_ref_m=spec.wing.x_ac_m)
+    high = run_vlm(positive, 0.0, 50.0, 4.0, x_ref_m=spec.wing.x_ac_m)
+    assert set(high["surfaces"]) == {"wing", "vtailr", "vtaill"}
+    assert high["CL"] > low["CL"]
+    assert high["CM"][1] < low["CM"][1]
+
+
+def test_trim_pitch_with_high_cant_vtail_uses_equivalent_incidence():
+    from openair.aero.oas_backend import trim_pitch
+    from openair.mission.balance import balance_report, thin_airfoil_props
+
+    spec = load_spec(BASELINE_DESIGN).model_copy(deep=True)
+    spec.solver.oas_with_wave = False
+    spec.htail.span_m = 0.0
+    spec.vtail.cant_deg = 68.0
+    spec.mission.pitch_trim_control = "vtail_incidence"
+    report = balance_report(spec, 100.0, 40.0)
+
+    result = trim_pitch(
+        spec,
+        1500.0,
+        62.0,
+        100.0 * 9.80665,
+        report.x_cg_full_m,
+        cm_offset=thin_airfoil_props(spec.wing.airfoil)["cm_ac"],
+    )
+
+    assert result["trim_converged"], result
+    assert result["trim_control"] == "vtail_incidence"
+    assert abs(result["cm_residual"]) < 5e-3
+    assert abs(result["vtail_incidence_trim_deg"]) <= 10.0
+    assert set(result["surfaces"]) == {"wing", "vtailr", "vtaill"}
 
 
 def test_induced_drag_high_ar_rect():

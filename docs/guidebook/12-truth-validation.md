@@ -39,6 +39,11 @@ A synthetic self-case verifies only the corpus software. It cannot validate a
 physics model. Never collapse the classes into one unqualified "validated"
 label.
 
+A concept-local `aero_table/` with unknown method, frame, revision, or
+uncertainty is weaker still: it may be hash-locked as `design_calibration` and
+produce non-gating residuals, but it is not a truth case, scorecard, acceptance
+band, or permission to fit solver factors.
+
 ## Corpus contract
 
 Each `truth/cases/<id>/manifest.yaml` declares the intended use, source

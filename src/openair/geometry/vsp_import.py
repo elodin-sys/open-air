@@ -576,6 +576,14 @@ def _import_vtail(
         reasons.append(
             "vtail pair: left/right X rotations do not describe a symmetric canted pair"
         )
+    incidence_values = [
+        _parm(vsp, geom_id, "Twist", group)
+        for geom_id in (right_id, left_id)
+        for group in ("XSec_0", "XSec_1")
+    ]
+    incidence = sum(incidence_values) / len(incidence_values)
+    if any(abs(value - incidence) > 1e-4 for value in incidence_values):
+        reasons.append("vtail pair: root/tip incidence must match on both fins")
 
     attachment = fin_attachment(seed_spec)
     actual = {
@@ -615,6 +623,7 @@ def _import_vtail(
         **right,
         "count": 2,
         "cant_deg": cant,
+        "incidence_deg": incidence,
         "root_attachment": seed_spec.vtail.root_attachment,
         "y_root_m": y_root_m,
         "z_root_m": z_root_m,
@@ -644,6 +653,10 @@ def _import_single_vtail(
     cant = 90.0 - rotation
     if not 0.0 <= cant <= 75.0:
         reasons.append(f"vtail center: cant {cant:.6g} deg is outside 0–75 deg")
+    incidence_root = _parm(vsp, center_id, "Twist", "XSec_0")
+    incidence_tip = _parm(vsp, center_id, "Twist", "XSec_1")
+    if abs(incidence_root - incidence_tip) > 1e-4:
+        reasons.append("vtail center: root and tip incidence must match")
 
     attachment = fin_attachment(seed_spec)
     actual_y = _parm(vsp, center_id, "Y_Rel_Location", "XForm")
@@ -666,6 +679,7 @@ def _import_single_vtail(
         **center,
         "count": 1,
         "cant_deg": cant,
+        "incidence_deg": 0.5 * (incidence_root + incidence_tip),
         "root_attachment": seed_spec.vtail.root_attachment,
         "y_root_m": y_root_m,
         "z_root_m": z_root_m,

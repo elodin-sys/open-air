@@ -327,6 +327,7 @@ def test_recalibration_loop_converges_and_publishes_constants(tmp_path, monkeypa
     assert spec.sketch is not None
     spec.sketch.treatment = "inspiration"
     spec.solver.np_shift_mac = 0.15
+    spec.vtail.cant_deg = 0.0
 
     def fake_optimize(current, _outdir, _sm_bounds, record):
         del record
@@ -429,6 +430,54 @@ def test_htail_fallback_runs_only_after_all_tailless_branches_fail(
     assert delivered.htail.span_m > 0.05
 
 
+def test_vtail_branch_never_grows_conventional_tail(tmp_path, monkeypatch):
+    import openair.mdo.problem as problem
+
+    spec = load_spec(BASELINE_DESIGN).model_copy(deep=True)
+    assert spec.sketch is not None
+    spec.sketch.treatment = "inspiration"
+    spec.htail.span_m = 0.0
+    spec.vtail.cant_deg = 68.0
+    calls = []
+
+    def fake_branch(branch_spec, _outdir, *, source_spec, record):
+        del source_spec, record
+        calls.append((branch_spec.wing.airfoil, branch_spec.htail.span_m))
+        return {
+            "ok": False,
+            "best": {
+                "feasible": False,
+                "driver_success": False,
+                "objective": -0.7,
+                "dash_mps": 70.0,
+            },
+            "starts": [],
+            "calibration_history": [],
+            "calibration_converged": False,
+            "sm_calibration": [],
+            "oas_verify": {"ok": False},
+            "dv_bounds": {},
+            "_optimized_spec": branch_spec,
+        }
+
+    monkeypatch.setattr(problem, "_run_calibrated_branch", fake_branch)
+    monkeypatch.setattr(
+        problem,
+        "_enable_htail_fallback",
+        lambda *_args: pytest.fail("V-tail source must not grow an htail"),
+    )
+    monkeypatch.setattr(problem, "_fidelity_sweep", lambda *_args: [])
+    monkeypatch.setattr(problem, "_departure_audit", lambda *_args: [])
+
+    result = problem.run_mdo_stage(spec, tmp_path)
+    delivered = load_spec(tmp_path / "design.yaml")
+
+    assert len(calls) == 3
+    assert all(span == 0.0 for _, span in calls)
+    assert result["branch_topology"] == "vtail"
+    assert delivered.htail.span_m == 0.0
+
+
 def test_post_verify_htail_feasibility_uses_conceptual_tail_tolerance():
     candidate = {
         "endurance_deficit_s": 0.0,
@@ -446,6 +495,10 @@ def test_post_verify_htail_feasibility_uses_conceptual_tail_tolerance():
     }
     tailless = load_spec(BASELINE_DESIGN)
     assert not _is_feasible(candidate, tailless)
+
+    vtail = tailless.model_copy(deep=True)
+    vtail.vtail.cant_deg = 68.0
+    assert _is_feasible(candidate, vtail)
 
     tailed = tailless.model_copy(deep=True)
     tailed.htail.span_m = 0.8
@@ -466,3 +519,15 @@ def test_htail_trim_calibration_learns_oas_incidence_residual():
     calibrated = _recalibrated_tail_incidence_offset(spec, verify, -1.4)
 
     assert calibrated == pytest.approx(1.5)
+
+
+def test_vtail_trim_calibration_learns_oas_incidence_residual():
+    spec = load_spec(BASELINE_DESIGN).model_copy(deep=True)
+    spec.htail.span_m = 0.0
+    spec.vtail.cant_deg = 68.0
+    spec.solver.tail_incidence_offset_deg = 0.2
+    verify = {"aero_trim": {"vtail_incidence_trim_deg": 0.6}}
+
+    calibrated = _recalibrated_tail_incidence_offset(spec, verify, -0.4)
+
+    assert calibrated == pytest.approx(1.2)

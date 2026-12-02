@@ -88,6 +88,10 @@ know their assumptions to catch them lying.
   source citation and is reported as calibration evidence; the closed model solves
     tail incidence from simultaneous lift and moment balance. OAS then verifies
     the interacting wing+tail surfaces and supplies the delivered incidence.
+  - high-cant twin V-tail: the real panels enter longitudinal stiffness with
+    `sin²(cant)`, equivalent local-incidence authority with `sin(cant)`, and
+    directional Vv with the existing `cos(cant)`. OAS and VSPAERO analyze the
+    same exposed panels; physical fin mass and wetted area are not projected.
   - stall speed from `cl_max`; `cl_max_basis=section` converts the section value
     to a sweep-reduced aircraft value, while `aircraft` uses it directly;
   - directional authority: fin volume coefficient
@@ -104,8 +108,10 @@ solve lands at ~7° washout. A cambered 2412 would need ~12–15° — that is w
 the airfoil changed (audit F3). SM band 0.03–0.10 is tailless practice; 0.25
 belongs to conventional-tail aircraft (F4).
 
-The autonomous path remains tailless-first. It tests symmetric and cambered
-airfoil families before enabling a small horizontal tail. The fallback is a
+The autonomous path remains topology-faithful. A wing-twist tailless source
+tests symmetric and cambered airfoil families before enabling a small
+horizontal tail. A source V-tail trims with its equivalent incidence and may
+not grow a second conventional tail. The fallback is a
 repair topology, not a silent reinterpretation of the sketch: it is selected
 only if every tailless branch fails trim/static-margin verification and is
 recorded in `sketch_departures`.
@@ -121,7 +127,7 @@ each branch:
    and trim with OAS;
 2. invert the NP model for `np_shift_mac` and the tailless trim equation for
    `cm_washout_per_deg` (including the forward-sweep sign); a tailed branch
-   inverts the weighted wing+tail NP and learns the OAS-minus-low-order
+   inverts the weighted wing+tail or wing+V-tail NP and learns the OAS-minus-low-order
    incidence residual;
 3. rebuild the balance model with those constants, offset the internal SM band
    only by the remaining OAS-versus-model residual, then repeat until OAS
@@ -137,8 +143,8 @@ each branch:
 2. Breguet round-trip: fuel fraction ↔ endurance inverse identity.
 3. ISA at SL: 288.15 K, 1.225 kg/m³.
 4. Balance vs OAS: measured NP within 0.05·MAC of the model; selected trim
-   control from `trim_pitch` within ~1° of spec (washout tailless, incidence
-   with the fallback tail).
+   control from `trim_pitch` within ~1° of spec (washout tailless,
+   conventional-tail incidence, V-tail incidence, or elevon).
 5. Gauge-aware wing-panel mass vs OAS wingbox at the structures stage's actual
    MTOW: factor 0.4–2.5 (different idealizations; equal orders of magnitude
    required — F9). Record the legacy regression as context, never as sizing

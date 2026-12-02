@@ -475,6 +475,8 @@ def _trim_control(trim: dict[str, Any]) -> tuple[str, float]:
     control = str(trim.get("control") or "none")
     if control == "tail_incidence":
         return control, float(trim.get("tail_incidence_trim_deg") or 0.0)
+    if control == "vtail_incidence":
+        return control, float(trim.get("vtail_incidence_trim_deg") or 0.0)
     if control in {"wing_twist", "twist_tip"}:
         return control, float(trim.get("twist_tip_trim_deg") or 0.0)
     if control == "elevon":
@@ -1243,6 +1245,16 @@ def build_elodin_package(spec: VehicleSpec, outdir: Path) -> dict[str, Any]:
         negative = dict(structures.get("negative_g") or {})
         cruise = dict(aero.get("cruise") or {})
         dash = dict(aero.get("dash") or {})
+        aero_allowances = [
+            "Do not clamp alpha or floor CL; publish validity separately.",
+            "Absolute CL/CM depend on the declared trim control and CG.",
+        ]
+        if spec.aero_table is not None:
+            aero_allowances.append(
+                f"Source aero table {spec.aero_table.id} is non-gating "
+                "design-calibration evidence with unknown frame, method, and "
+                "uncertainty; aero_tables.npz remains solver-derived."
+            )
         package = ElodinModelPackage(
             schema_version=SCHEMA_VERSION,
             model_id=model_id,
@@ -1333,10 +1345,7 @@ def build_elodin_package(spec: VehicleSpec, outdir: Path) -> dict[str, Any]:
                     "flightdyn.json .derivatives" if derivatives is not None else None
                 ),
                 validity_component_required=True,
-                allowances=[
-                    "Do not clamp alpha or floor CL; publish validity separately.",
-                    "Absolute CL/CM depend on the declared trim control and CG.",
-                ],
+                allowances=aero_allowances,
             ),
             propulsion=PropulsionBlock(
                 model=spec.engine.model_dump(mode="json"),
